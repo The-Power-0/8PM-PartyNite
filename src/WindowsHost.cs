@@ -104,46 +104,150 @@ namespace PowerPad
 
         private IntPtr Window()
         {
-            using (var p = Find())
+            var path = Exe;
+            if (string.IsNullOrEmpty(path)) throw new InvalidOperationException("QR Controller executable not found.");
+            var ids = new HashSet<uint>();
+            var main = new HashSet<IntPtr>();
+            foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)))
             {
-                if (p == null) throw new InvalidOperationException("QR Controller is not running.");
-                p.Refresh();
-                if (p.MainWindowHandle == IntPtr.Zero) throw new InvalidOperationException("QR Controller has no visible main window yet.");
-                return p.MainWindowHandle;
+                using (p)
+                {
+                    try
+                    {
+                        if (!p.HasExited && string.Equals(p.MainModule.FileName, path.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase))
+                        {
+                            ids.Add((uint)p.Id);
+                            p.Refresh();
+                            if (p.MainWindowHandle != IntPtr.Zero) main.Add(p.MainWindowHandle);
+                        }
+                    }
+                    catch (InvalidOperationException) { }
+                    catch (System.ComponentModel.Win32Exception) { }
+                }
             }
+            if (ids.Count == 0) throw new InvalidOperationException("QR Controller is not running at the configured executable path.");
+            var candidates = new List<Tuple<IntPtr, long>>();
+            EnumWindows((h, unused) =>
+            {
+                GetWindowThreadProcessId(h, out uint pid);
+                if (!ids.Contains(pid) || GetWindow(h, 4) != IntPtr.Zero) return true;
+                var title = new System.Text.StringBuilder(256);
+                GetWindowText(h, title, title.Capacity);
+                bool primary = main.Contains(h);
+                bool named = title.ToString().IndexOf("QR Controller", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    title.ToString().IndexOf("QRController", StringComparison.OrdinalIgnoreCase) >= 0;
+                if (!(primary || named || (IsWindowVisible(h) && title.Length > 0))) return true;
+                GetWindowRect(h, out Rect rect);
+                long area = Math.Max(0, rect.Right - rect.Left) * (long)Math.Max(0, rect.Bottom - rect.Top);
+                if (area < 10000 && !primary && !named) return true;
+                long score = (primary ? 1000000000000L : 0) + (named ? 100000000000L : 0) +
+                    (IsWindowVisible(h) ? 10000000000L : 0) + Math.Min(area, 999999999L);
+                candidates.Add(Tuple.Create(h, score));
+                return true;
+            }, IntPtr.Zero);
+            if (candidates.Count == 0)
+                throw new InvalidOperationException("QR Controller is running but has no identifiable window. Open it from its taskbar/tray icon and try again.");
+            return candidates.OrderByDescending(c => c.Item2).First().Item1;
+        }
+
+        public async Task<IntPtr> WaitForWindowAsync()
+        {
+            Exception last = null;
+            for (int attempt = 0; attempt < 12; attempt++)
+            {
+                try { return Window(); }
+                catch (Exception e) { last = e; }
+                await Task.Delay(250);
+            }
+            throw new InvalidOperationException(last?.Message ?? "QR Controller window not found.");
         }
 
         [StructLayout(LayoutKind.Sequential)] private struct Rect { public int Left, Top, Right, Bottom; }
-        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int command);
+        private delegate bool EnumWindowsProc(IntPtr h, IntPtr data);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, IntPtr data);
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h, uint command);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, System.Text.StringBuilder title, int max);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h, int command);
         [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out Rect r);
         [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
-        public void ShowNative()
+        [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+        public bool IsForeground(IntPtr h) => GetForegroundWindow() == h && IsWindowVisible(h) && !IsIconic(h);
+        public bool ShowNative(IntPtr h)
         {
-            var h = Window();
-            ShowWindow(h, 9);
-            SetForegroundWindow(h);
+            if (h == IntPtr.Zero || Window() != h) throw new InvalidOperationException("QR Controller window changed. Try again.");
+            ShowWindowAsync(h, IsIconic(h) || !IsWindowVisible(h) ? 9 : 5);
+            return SetForegroundWindow(h);
         }
-        public string ReadJoinUrl()
+        private static Rect Bounds(IntPtr h)
         {
-            // Capture only QR Controller's native window, never the desktop or another app.
-            var h = Window();
             if (!GetWindowRect(h, out Rect r)) throw new InvalidOperationException("Cannot read QR Controller window bounds.");
             int w = r.Right-r.Left, height = r.Bottom-r.Top;
             if (w < 32 || height < 32 || w > 8192 || height > 8192) throw new InvalidOperationException("Invalid QR Controller window size.");
-            using (var bitmap = new Bitmap(w, height, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+            return r;
+        }
+        private static string Decode(Bitmap bitmap)
+        {
+            var reader = new BarcodeReader { AutoRotate = true, Options = new DecodingOptions { TryHarder = true, PossibleFormats = new List<BarcodeFormat> { BarcodeFormat.QR_CODE } } };
+            var text = reader.Decode(bitmap)?.Text;
+            if (!ValidJoinUrl(text)) throw new InvalidOperationException("No join QR detected. Open the QR Controller join screen and try again, or paste its actual join link.");
+            return text;
+        }
+        public string ReadJoinUrl()
+        {
+            var h = Window();
+            var r = Bounds(h);
+            using (var bitmap = new Bitmap(r.Right-r.Left, r.Bottom-r.Top, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
             {
                 using (var g = Graphics.FromImage(bitmap))
                 {
                     var dc = g.GetHdc();
-                    try { if (!PrintWindow(h, dc, 2)) throw new InvalidOperationException("QR Controller does not support window capture."); }
+                    try { if (!PrintWindow(h, dc, 2)) throw new InvalidOperationException("Native capture unavailable. Use Show & scan instead."); }
                     finally { g.ReleaseHdc(dc); }
                 }
-                var reader = new BarcodeReader { AutoRotate = true, Options = new DecodingOptions { TryHarder = true, PossibleFormats = new List<BarcodeFormat> { BarcodeFormat.QR_CODE } } };
-                var text = reader.Decode(bitmap)?.Text;
-                if (!ValidJoinUrl(text)) throw new InvalidOperationException("No valid join QR detected. Open the join screen in QR Controller, or paste its current join link.");
-                return text;
+                return Decode(bitmap);
             }
+        }
+        public string ReadVisibleJoinUrl(IntPtr h)
+        {
+            // This fallback is explicitly requested by the user. Capture only the
+            // foreground QR Controller rectangle, never save its pixels or join link.
+            if (Window() != h || !IsForeground(h))
+                throw new InvalidOperationException("QR Controller is not the foreground window. Open its join screen and try again.");
+            var r = Bounds(h);
+            int x = GetSystemMetrics(76), y = GetSystemMetrics(77);
+            int right = x + GetSystemMetrics(78), bottom = y + GetSystemMetrics(79);
+            if (r.Left < x || r.Top < y || r.Right > right || r.Bottom > bottom)
+                throw new InvalidOperationException("Move QR Controller completely onto the screen before scanning.");
+            using (var bitmap = new Bitmap(r.Right-r.Left, r.Bottom-r.Top, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+            {
+                using (var g = Graphics.FromImage(bitmap))
+                    g.CopyFromScreen(r.Left, r.Top, 0, 0, bitmap.Size, CopyPixelOperation.SourceCopy);
+                if (!IsForeground(h)) throw new InvalidOperationException("QR Controller lost focus during capture. Try again.");
+                var now = Bounds(h);
+                if (now.Left != r.Left || now.Right != r.Right || now.Top != r.Top || now.Bottom != r.Bottom)
+                    throw new InvalidOperationException("QR Controller moved during capture. Try again.");
+                return Decode(bitmap);
+            }
+        }
+        public string Diagnostic()
+        {
+            var path = Exe;
+            var lines = new List<string> { "PowerPad 0.1.1", "Executable: " + (string.IsNullOrWhiteSpace(path) ? "not detected" : Path.GetFileName(path)), "Process running: " + Running };
+            try
+            {
+                var h = Window();
+                var r = Bounds(h);
+                lines.Add("Window: found; visible=" + IsWindowVisible(h) + "; minimized=" + IsIconic(h) + "; size=" + (r.Right-r.Left) + "×" + (r.Bottom-r.Top));
+                lines.Add("Accessible controls:");
+                lines.Add(Regex.Replace(Inspect(), @"https?://[^\s|]+", "[URL redacted]", RegexOptions.IgnoreCase));
+            }
+            catch (Exception e) { lines.Add("Window/inspection error: " + e.Message); }
+            return string.Join(Environment.NewLine, lines);
         }
         public static bool ValidJoinUrl(string text) =>
             Uri.TryCreate(text, UriKind.Absolute, out Uri url) &&
