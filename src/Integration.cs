@@ -42,4 +42,39 @@ namespace PowerPad
             return saved == desired ? "confirmed" : "disagree";
         }
     }
+
+    public sealed class ControllerEdges
+    {
+        public const int Up = 1, Down = 2, Left = 4, Right = 8, Start = 16, BackButton = 32;
+        public const int Select = 0x1000, Back = 0x2000, Open = 0x10000;
+        private int previous;
+        private bool initialized;
+        public void Reset() { initialized = false; previous = 0; }
+        public int Read(int buttons)
+        {
+            if (!initialized) { previous = buttons; initialized = true; return 0; }
+            int pressed = buttons & ~previous;
+            previous = buttons;
+            int chord = Start | BackButton;
+            if ((buttons & chord) == chord && (pressed & chord) != 0) return Open;
+            foreach (int action in new[] { Back, Select, Up, Down, Left, Right })
+                if ((pressed & action) != 0) return action;
+            return 0;
+        }
+    }
+
+    public static class RoomGeometry
+    {
+        // Only accept the compact, left-open/right-secure layout. Never target arbitrary nearby controls.
+        public static bool TryGap(double leftRight, double rightLeft, double leftY, double rightY,
+            double labelHeight, out double x, out double y)
+        {
+            x = (leftRight + rightLeft) / 2; y = (leftY + rightY) / 2;
+            double gap = rightLeft - leftRight;
+            return labelHeight > 0 && gap >= 8 && gap <= Math.Max(160, labelHeight * 6) &&
+                Math.Abs(leftY - rightY) <= Math.Max(8, labelHeight / 2) &&
+                !double.IsNaN(x) && !double.IsInfinity(x) && !double.IsNaN(y) && !double.IsInfinity(y);
+        }
+    }
 }
+

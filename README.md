@@ -24,13 +24,15 @@ QR Controller integration, game-specific layouts and background party sessions f
 - **Game profiles** — searchable Playnite library, category filters, automatically discovered custom controller layouts and optional controller-count overrides.
 - **Room and controller controls** — choose a startup room preference, use the live room toggle, and request native controller count changes.
 - **Join QR display** — background import from the real QR Controller window without switching focus.
-- **Fullscreen integration** — optional Aniki ReMake theme entry and quick menu toggle.
+- **Fullscreen integration** — Start + Back/View opens PartyNite from focused Playnite; D-pad/stick, A/B and left/right navigate the panel. Optional Aniki ReMake theme entry remains available.
+- **Saved links** — view, edit or remove existing game/profile and controller-count associations.
+- **Window management** — automatically minimize QR Controller after native changes and background import (configurable).
 
 ## Get started
 
 Install the .pext from [Releases](https://github.com/The-Power-0/8PM-PartyNite/releases), restart Playnite 10 and open Extensions → 8PM PartyNite. A separately installed, licensed QR Controller is required. The quick session toggle does not open the management panel.
 
-Previously **PowerPad**: the extension GUID, DLL identity and settings are retained so existing mappings survive an in-place update. Open Room is an explicit preference. PartyNite reapplies the choice through the native room control after initialization and provides a live toggle, with readback verification. The preview uses native accessibility controls; live automation, background capture and window behavior depend on the installed QR Controller build.
+Previously **PowerPad**: the extension GUID, DLL identity and settings are retained so existing mappings survive an in-place update. Open Room is an explicit preference; the live toggle also saves the startup preference. PartyNite reapplies the choice through the native room control after initialization and provides a live toggle, with readback verification. The preview uses native accessibility controls; live automation, background capture and window behavior depend on the installed QR Controller build.
 
 ## Documentation
 
@@ -53,3 +55,4 @@ Independent of Playnite, QR Controller and Aniki ReMake. None of their software 
 [All projects](https://the-power-0.github.io/) · [Source & issues](https://github.com/The-Power-0/8PM-PartyNite)
 
 </div>
+

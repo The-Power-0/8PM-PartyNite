@@ -47,6 +47,23 @@ static class Program
         Check(RoomPreference.LiveAction(false, false, false) == "confirmed", "already open is not toggled");
         Check(RoomPreference.LiveAction(false, false, true) == "disagree", "conflicting states do not blindly toggle");
         Check(RoomPreference.LiveAction(false, null, false) == "unknown", "missing native state is not toggled");
+        var input = new ControllerEdges();
+        Check(input.Read(ControllerEdges.Start | ControllerEdges.BackButton) == 0, "ignore held buttons on connection");
+        Check(input.Read(0) == 0 && input.Read(ControllerEdges.Start) == 0, "start alone does not open");
+        Check(input.Read(ControllerEdges.Start | ControllerEdges.BackButton) == ControllerEdges.Open, "start plus back opens panel");
+        Check(input.Read(ControllerEdges.Start | ControllerEdges.BackButton) == 0, "shortcut never repeats while held");
+        input.Read(0);
+        Check(input.Read(ControllerEdges.Select) == ControllerEdges.Select && input.Read(ControllerEdges.Select) == 0, "A action edge only");
+        input.Read(0);
+        Check(input.Read(ControllerEdges.Down) == ControllerEdges.Down, "D-pad navigation edge");
+        Check(input.Read(ControllerEdges.Back) == ControllerEdges.Back, "B action closes");
+        input.Reset();
+        Check(input.Read(ControllerEdges.Select) == 0, "reconnect safely ignores held A");
+        Check(RoomGeometry.TryGap(100, 140, 80, 82, 20, out var px, out var py) && px == 120 && py == 81, "bounded room switch coordinates");
+        Check(!RoomGeometry.TryGap(140, 100, 80, 82, 20, out _, out _), "reversed/overlapping labels rejected");
+        Check(!RoomGeometry.TryGap(100, 400, 80, 82, 20, out _, out _), "distant labels rejected");
+        Check(!RoomGeometry.TryGap(100, 140, 80, 130, 20, out _, out _), "different rows rejected");
+        Check(new Options().MinimizeAfterChanges, "minimize after changes on by default");
         var temp = Path.Combine(Path.GetTempPath(), "powerpad-test-" + Guid.NewGuid());
         try
         {
@@ -61,3 +78,4 @@ static class Program
         finally { Directory.Delete(temp, true); }
     }
 }
+

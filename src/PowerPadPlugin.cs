@@ -27,6 +27,8 @@ namespace PowerPad
         private readonly ILogger logger = LogManager.GetLogger();
         private Window panel;
         private Window appWindow;
+        private ControllerInput controllerInput;
+        private System.Windows.Threading.DispatcherTimer recoveryTimer;
         private string sessionJoinLink;
         public PowerPadPlugin(IPlayniteAPI api) : base(api)
         {
@@ -52,6 +54,13 @@ namespace PowerPad
             appWindow = PlayniteApi.Dialogs.GetCurrentAppWindow();
             if (appWindow != null) appWindow.PreviewKeyDown += AppKeyDown;
             if (options.RememberSession && options.RestoreEnabled) Report(session.Enable());
+            controllerInput = new ControllerInput(() => panel, () => !session.HasActiveGame, () => OpenPanel());
+            recoveryTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            recoveryTimer.Tick += (_, __) => {
+                if (session.Enabled && !session.HasActiveGame)
+                    try { host.RefreshRunningProcess(); } catch (Exception e) { Report("Room synchronization: " + e.Message); }
+            };
+            recoveryTimer.Start();
         }
         private void AppKeyDown(object sender, KeyEventArgs args)
         {
@@ -64,6 +73,7 @@ namespace PowerPad
         public override void OnApplicationStopped(OnApplicationStoppedEventArgs args)
         {
             if (appWindow != null) appWindow.PreviewKeyDown -= AppKeyDown;
+            controllerInput?.Dispose(); recoveryTimer?.Stop();
             options.RestoreEnabled = options.RememberSession && session.Enabled;
             Save();
             if (session.Enabled) Report(session.Disable());
@@ -112,6 +122,7 @@ namespace PowerPad
         private static ComboBox ChoiceBox(string displayPath = null)
         {
             var combo = new ComboBox {
+                FocusVisualStyle = FocusOutline(),
                 Style = null, MinHeight = 42, FontSize = 16, Background = Brushes.White,
                 Foreground = Brushes.Black, Margin = new Thickness(0, 4, 0, 8),
                 IsTextSearchEnabled = true, MaxDropDownHeight = 350
@@ -143,6 +154,15 @@ namespace PowerPad
             itemStyle.Setters.Add(new Setter(Control.TemplateProperty, template));
             combo.ItemContainerStyle = itemStyle;
             return combo;
+        }
+        private static Style FocusOutline()
+        {
+            var style = new Style(typeof(Control));
+            var factory = new FrameworkElementFactory(typeof(Border));
+            factory.SetValue(Border.BorderBrushProperty, Brushes.OrangeRed);
+            factory.SetValue(Border.BorderThicknessProperty, new Thickness(3));
+            style.Setters.Add(new Setter(Control.TemplateProperty, new ControlTemplate(typeof(Control)) { VisualTree = factory }));
+            return style;
         }
         private static readonly Brush Canvas = new SolidColorBrush(Color.FromRgb(17, 21, 29));
         private static readonly Brush Surface = new SolidColorBrush(Color.FromRgb(31, 39, 51));
@@ -186,7 +206,7 @@ namespace PowerPad
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6)
         };
         private static TextBox Field(string value) => new TextBox {
-            Style = null, Text = value ?? "", Background = Brushes.White, Foreground = Brushes.Black,
+            Style = null, FocusVisualStyle = FocusOutline(), Text = value ?? "", Background = Brushes.White, Foreground = Brushes.Black,
             CaretBrush = Brushes.Black, FontSize = 16, Padding = new Thickness(8), MinHeight = 40, Margin = new Thickness(0, 4, 0, 8)
         };
         private static Window NewWindow(string title, Window owner, double width, double height)
@@ -215,6 +235,12 @@ namespace PowerPad
             var w = NewWindow("8PM PartyNite — Phone controllers", owner, 880, 760);
             panel = w;
             w.Closed += (_, __) => { if (panel == w) panel = null; };
+            KeyboardNavigation.SetTabNavigation(w, KeyboardNavigationMode.Cycle);
+            void RestorePanelFocus()
+            {
+                if (panel != w || !w.IsVisible || session.HasActiveGame) return;
+                if (!w.IsActive && host.IsForeground) w.Activate();
+            }
             w.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; w.Close(); } };
             var shell = new DockPanel { Background = Canvas, Margin = new Thickness(24), LastChildFill = true };
             w.Content = shell;
@@ -240,7 +266,7 @@ namespace PowerPad
                     VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
                 return content;
             }
-            var joinPage = MakePage(); var profilePage = MakePage(); var settingsPage = MakePage();
+            var joinPage = MakePage(); var profilePage = MakePage(); var savedPage = MakePage(); var settingsPage = MakePage();
             var tabButtons = new List<Button>();
             void ShowPage(int id)
             {
@@ -250,12 +276,13 @@ namespace PowerPad
                     tabButtons[i].Background = i == id ? Accent : Surface;
                 }
             }
-            foreach (var title in new[] { "Session & QR", "Game profiles", "Settings & diagnostics" })
+            foreach (var title in new[] { "Session & QR", "Game profiles", "Saved links", "Settings" })
             {
                 int id = tabButtons.Count;
                 var tab = ActionButton(title, () => ShowPage(id)); tabButtons.Add(tab); nav.Children.Add(tab);
             }
             nav.Children.Add(ActionButton("Close", () => w.Close()));
+            header.Children.Add(Label("Controller: D-pad / stick to move · A select · B close · Left/Right change choices", 14, Muted));
             void Say(string message)
             {
                 feedback.Text = message;
@@ -264,7 +291,7 @@ namespace PowerPad
             var toggle = ActionButton("", () => {});
             toggle.Background = Accent;
             joinPage.Children.Add(toggle);
-            var remember = new CheckBox { Style = null, Foreground = Text, FontSize = 16,
+            var remember = new CheckBox { Style = null, FocusVisualStyle = FocusOutline(), Foreground = Text, FontSize = 16,
                 Content = "Remember session mode across Playnite restarts", IsChecked = options.RememberSession,
                 Margin = new Thickness(0, 10, 0, 16) };
             joinPage.Children.Add(remember);
@@ -282,15 +309,18 @@ namespace PowerPad
             joinPage.Children.Add(Label("Room mode at next QR Controller startup"));
             joinPage.Children.Add(roomMode);
             joinPage.Children.Add(Label("Open Room allows devices with the join link to connect without approval. Startup preference is reapplied once the native room controls initialize.", 14, Muted));
-            var liveRoom = new CheckBox { Style = null, Foreground = Text, FontSize = 17,
+            var liveRoom = new CheckBox { Style = null, FocusVisualStyle = FocusOutline(), Foreground = Text, FontSize = 17,
                 Content = "Secure lobby (uncheck for Open Room)", IsChecked = host.SecureLobby,
                 Margin = new Thickness(0, 6, 0, 12) };
             joinPage.Children.Add(liveRoom);
             var roomFeedback = Label("", 14, Muted);
             joinPage.Children.Add(roomFeedback);
-            var minimized = new CheckBox { Style = null, Foreground = Text, FontSize = 16,
+            var minimized = new CheckBox { Style = null, FocusVisualStyle = FocusOutline(), Foreground = Text, FontSize = 16,
                 IsChecked = options.StartMinimized, Content = "Start QR Controller minimized (no focus change)" };
             joinPage.Children.Add(minimized);
+            var autoMinimize = new CheckBox { Style = null, FocusVisualStyle = FocusOutline(), Foreground = Text, FontSize = 16,
+                IsChecked = options.MinimizeAfterChanges, Content = "Minimize QR Controller after PartyNite operations" };
+            joinPage.Children.Add(autoMinimize);
             joinPage.Children.Add(Label("Join from your phone", 22));
             joinPage.Children.Add(Label("Import the join code in the background without switching away from Playnite.", 15, Muted));
             var qrFrame = new Border { Background = Surface, CornerRadius = new CornerRadius(8),
@@ -321,7 +351,7 @@ namespace PowerPad
                 nativeState.Text = "Saved controller count: " + (count?.ToString() ?? "unknown") + "  •  Room: " + host.RoomStatus;
                 minus.IsEnabled = !busy && session.Enabled && !session.HasActiveGame && (!count.HasValue || count.Value > 1);
                 plus.IsEnabled = !busy && session.Enabled && !session.HasActiveGame && (!count.HasValue || count.Value < 32);
-                roomMode.IsEnabled = minimized.IsEnabled = !busy;
+                roomMode.IsEnabled = minimized.IsEnabled = autoMinimize.IsEnabled = !busy;
                 exe.IsEnabled = browse.IsEnabled = !session.Enabled && !busy;
                 joinRow.IsEnabled = session.Enabled && !busy;
                 liveRoom.IsEnabled = !busy && session.Enabled && host.SecureLobby.HasValue;
@@ -341,6 +371,7 @@ namespace PowerPad
                 options.DefaultProfile = defaultProfile.Text.Trim();
                 options.RememberSession = remember.IsChecked == true;
                 options.StartMinimized = minimized.IsChecked == true;
+                options.MinimizeAfterChanges = autoMinimize.IsChecked == true;
                 options.RoomMode = roomMode.SelectedItem as string ?? RoomPreference.Keep;
                 options.RestoreEnabled = options.RememberSession && session.Enabled;
                 Save();
@@ -373,11 +404,13 @@ namespace PowerPad
                     else { sessionJoinLink = null; code.Source = null; Report(session.Enable()); }
                     options.RestoreEnabled = options.RememberSession && session.Enabled; Save();
                     Say(session.Status);
+                    RestorePanelFocus();
                 } catch (Exception e) { Say(e.Message); }
                 Refresh();
             };
             remember.Click += (_, __) => { try { SaveInputs(); Say("Session preference saved."); } catch (Exception e) { Say(e.Message); } };
             minimized.Click += (_, __) => { try { SaveInputs(); Say("Startup preference saved."); } catch (Exception e) { Say(e.Message); } };
+            autoMinimize.Click += (_, __) => { try { SaveInputs(); Say("Window preference saved."); } catch (Exception e) { Say(e.Message); } };
             roomMode.SelectionChanged += (_, __) => { try { SaveInputs(); Say("Room preference saved for the next native startup."); } catch (Exception e) { Say(e.Message); } };
             async Task AdjustCount(int delta)
             {
@@ -388,7 +421,7 @@ namespace PowerPad
                     Say(await Task.Run(() => host.AdjustControllerCount(delta)));
                 }
                 catch (Exception e) { Say(e.Message); }
-                finally { busy = false; if (panel == w) Refresh(); }
+                finally { busy = false; if (panel == w) { Refresh(); RestorePanelFocus(); } }
             }
             minus.Click += async (_, __) => await AdjustCount(-1);
             plus.Click += async (_, __) => await AdjustCount(1);
@@ -405,6 +438,8 @@ namespace PowerPad
             liveRoom.Click += async (_, __) => {
                 if (busy || !session.Enabled) return;
                 bool secure = liveRoom.IsChecked == true;
+                roomMode.SelectedItem = secure ? RoomPreference.Secure : RoomPreference.Open;
+                SaveInputs(); // the explicit live choice is also the next-start preference
                 busy = true; Refresh();
                 try
                 {
@@ -413,7 +448,7 @@ namespace PowerPad
                     qrHint.Visibility = Visibility.Visible;
                 }
                 catch (Exception e) { Say(e.Message); }
-                finally { busy = false; if (panel == w) Refresh(); }
+                finally { busy = false; if (panel == w) { Refresh(); RestorePanelFocus(); } }
             };
             var background = ActionButton("Import QR code", () => {});
             background.Background = Accent;
@@ -426,7 +461,7 @@ namespace PowerPad
                     DisplayQr(url);
                 }
                 catch (Exception e) { Say(e.Message); Report("QR import failed: " + e.Message); }
-                finally { busy = false; if (panel == w) Refresh(); }
+                finally { busy = false; if (panel == w) { Refresh(); RestorePanelFocus(); } }
             };
             joinRow.Children.Add(background);
             // Refresh asynchronously reported startup room status without interrupting active work.
@@ -493,6 +528,41 @@ namespace PowerPad
             profilePage.Children.Add(Label("Native profile name or ID (manual fallback)")); profilePage.Children.Add(profile);
             profilePage.Children.Add(Label("Optional controller count for this game")); profilePage.Children.Add(overrideCount);
             profilePage.Children.Add(Label("Applied before the first tracked game starts; leave unchanged to preserve controller assignments.", 14, Muted));
+            savedPage.Children.Add(Label("Saved game profile links", 24));
+            var savedRows = new StackPanel();
+            savedPage.Children.Add(savedRows);
+            void RefreshSavedLinks()
+            {
+                savedRows.Children.Clear();
+                var library = PlayniteApi.Database.Games.ToDictionary(g => g.Id.ToString(), g => g);
+                var ids = options.Games.Keys.Concat(options.GameControllerCounts.Keys).Distinct().ToList();
+                if (ids.Count == 0) { savedRows.Children.Add(Label("No saved game links yet. Add one under Game profiles.", 16, Muted)); return; }
+                foreach (var id in ids.OrderBy(k => library.TryGetValue(k, out var item) ? item.Name : k, StringComparer.CurrentCultureIgnoreCase))
+                {
+                    library.TryGetValue(id, out var linked);
+                    string name = linked?.Name ?? "Missing game (" + id + ")";
+                    string layout = options.Games.TryGetValue(id, out var value) ? value : "Keep current layout";
+                    string count = options.GameControllerCounts.TryGetValue(id, out var n) ? n + " controllers" : "Keep current count";
+                    var row = new StackPanel { Margin = new Thickness(0, 4, 0, 12) };
+                    row.Children.Add(Label(name, 18));
+                    row.Children.Add(Label(layout + " • " + count, 15, Muted));
+                    var actions = new WrapPanel();
+                    if (linked != null) actions.Children.Add(ActionButton("Edit " + name, () => {
+                        search.Clear(); category.SelectedIndex = 0; FilterGames();
+                        game.SelectedItem = ((IEnumerable<Game>)game.ItemsSource).FirstOrDefault(g => g.Id == linked.Id);
+                        ShowPage(1); layoutSelect.Focus(); layoutSelect.BringIntoView();
+                    }));
+                    actions.Children.Add(ActionButton("Remove " + name, () => {
+                        options.Games.Remove(id); options.GameControllerCounts.Remove(id);
+                        if (game.SelectedItem is Game selected && selected.Id.ToString() == id)
+                        { profile.Clear(); layoutSelect.SelectedItem = null; overrideCount.SelectedIndex = 0; }
+                        Save(); RefreshSavedLinks(); tabButtons[2].Focus(); Say("Removed link for " + name + ".");
+                    }));
+                    row.Children.Add(actions);
+                    savedRows.Children.Add(row);
+                }
+            }
+            RefreshSavedLinks();
             var links = new WrapPanel();
             links.Children.Add(ActionButton("Save game link", () => {
                 try {
@@ -502,20 +572,20 @@ namespace PowerPad
                     else options.Games[id] = profile.Text.Trim();
                     if (overrideCount.SelectedIndex > 0) options.GameControllerCounts[id] = overrideCount.SelectedIndex;
                     else options.GameControllerCounts.Remove(id);
-                    SaveInputs(); Say("Saved profile association for " + selected.Name + ".");
+                    SaveInputs(); RefreshSavedLinks(); Say("Saved profile association for " + selected.Name + ".");
                 } catch (Exception e) { Say(e.Message); }
             }));
             links.Children.Add(ActionButton("Test profile now", () => {
                 try {
                     if (!session.Enabled) { Say("Enable phone controllers first."); return; }
                     if (string.IsNullOrWhiteSpace(profile.Text)) { Say("Enter a profile name first."); return; }
-                    SaveInputs(); Say(session.Apply(profile.Text)); Refresh();
+                    SaveInputs(); Say(session.Apply(profile.Text)); Refresh(); RestorePanelFocus();
                 } catch (Exception e) { Say(e.Message); }
             }));
             links.Children.Add(ActionButton("Remove link", () => {
                 try {
                     if (!(game.SelectedItem is Game selected)) { Say("Select a game first."); return; }
-                    options.Games.Remove(selected.Id.ToString()); options.GameControllerCounts.Remove(selected.Id.ToString()); profile.Clear(); layoutSelect.SelectedItem = null; overrideCount.SelectedIndex = 0; Save(); Say("Removed game profile.");
+                    options.Games.Remove(selected.Id.ToString()); options.GameControllerCounts.Remove(selected.Id.ToString()); profile.Clear(); layoutSelect.SelectedItem = null; overrideCount.SelectedIndex = 0; Save(); RefreshSavedLinks(); Say("Removed game profile.");
                 } catch (Exception e) { Say(e.Message); }
             }));
             profilePage.Children.Add(links);
@@ -560,7 +630,8 @@ namespace PowerPad
             settingsPage.Children.Add(Label("Reports include process/window status and accessible controls, not QR images or join URLs.", 15, Muted));
             Refresh(); ShowPage(chosen == null ? 0 : 1);
             if (session.Enabled && WindowsHost.ValidJoinUrl(sessionJoinLink)) DisplayQr(sessionJoinLink);
-            w.Show(); w.Activate(); toggle.Focus();
+            w.Show(); w.Activate(); if (chosen == null) toggle.Focus(); else game.Focus();
         }
     }
 }
+

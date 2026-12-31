@@ -21,6 +21,7 @@ namespace PowerPad
         private Process owned;
         private int nativeBusy;
         private int launchGeneration;
+        private int observedPid;
         private volatile string roomApplyStatus = "";
         public string RoomApplyStatus => roomApplyStatus;
         public bool? SecureLobby => QrConfig.Read<bool>("SecureLobbyEnabled");
@@ -107,6 +108,7 @@ namespace PowerPad
         {
             if (Running)
             {
+                RefreshRunningProcess();
                 if (owned != null && !owned.HasExited) return "Phone controller session running.";
                 return "Using QR Controller already running (externally owned). Room: " + RoomStatus + ".";
             }
@@ -122,8 +124,19 @@ namespace PowerPad
                 WindowStyle = options.StartMinimized ? ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal
             });
             if (owned == null) throw new InvalidOperationException("QR Controller did not start.");
+            Interlocked.Exchange(ref observedPid, owned.Id);
             QueueStartup(owned.Id, options.StartMinimized, options.RoomMode);
             return "Phone controller session enabled. QR Controller is starting." + (room.Length > 0 ? " " + room : "");
+        }
+        public void RefreshRunningProcess()
+        {
+            using (var p = Find())
+            {
+                if (p == null) { Interlocked.Exchange(ref observedPid, 0); return; }
+                int pid = p.Id;
+                if (Interlocked.Exchange(ref observedPid, pid) != pid)
+                    QueueStartup(pid, options.StartMinimized, options.RoomMode);
+            }
         }
         private void QueueStartup(int pid, bool minimize, string room)
         {
@@ -145,7 +158,7 @@ namespace PowerPad
                                 // QR Controller may reset the persisted flag as the WebView initializes.
                                 // Wait for the main screen, then use its actual room control.
                                 await Task.Delay(1600);
-                                for (int attempt = 0; attempt < 3 && generation == Volatile.Read(ref launchGeneration); attempt++)
+                                for (int attempt = 0; attempt < 8 && generation == Volatile.Read(ref launchGeneration); attempt++)
                                 {
                                     var result = SetRoomMode(requested.Value, pid, generation);
                                     if (generation != Volatile.Read(ref launchGeneration)) return;
@@ -166,6 +179,7 @@ namespace PowerPad
         public string Stop()
         {
             Interlocked.Increment(ref launchGeneration);
+            Interlocked.Exchange(ref observedPid, 0);
             roomApplyStatus = "";
             if (owned != null)
             {
@@ -248,6 +262,7 @@ namespace PowerPad
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h, uint command);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, System.Text.StringBuilder title, int max);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
         [DllImport("user32.dll")] private static extern bool ShowWindowAsync(IntPtr h, int command);
@@ -258,6 +273,13 @@ namespace PowerPad
             if (h != IntPtr.Zero && Window() == h) ShowWindowAsync(h, 7);
         }
         public bool IsMinimized(IntPtr h) => IsIconic(h);
+        public bool IsForeground
+        {
+            get
+            {
+                try { return GetForegroundWindow() == Window(); } catch { return false; }
+            }
+        }
         private static Rect Bounds(IntPtr h)
         {
             if (!GetWindowRect(h, out Rect r)) throw new InvalidOperationException("Cannot read QR Controller window bounds.");
@@ -274,10 +296,13 @@ namespace PowerPad
         }
         public string ReadJoinUrl()
         {
-            var h = Window();
-            bool minimizeAgain = IsIconic(h);
+            if (Interlocked.CompareExchange(ref nativeBusy, 1, 0) != 0)
+                throw new InvalidOperationException("Another QR Controller operation is busy. Retry shortly.");
+            IntPtr h = IntPtr.Zero;
+            bool minimizeAgain = false;
             try
             {
+                h = Window(); minimizeAgain = IsIconic(h);
                 if (minimizeAgain) { ShowWindowAsync(h, 4); Thread.Sleep(300); }
                 var r = Bounds(h);
                 using (var bitmap = new Bitmap(r.Right-r.Left, r.Bottom-r.Top, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
@@ -291,12 +316,12 @@ namespace PowerPad
                     return Decode(bitmap);
                 }
             }
-            finally { if (minimizeAgain) try { MinimizeNative(h); } catch { } }
+            finally { if (minimizeAgain || options.MinimizeAfterChanges) try { MinimizeNative(h); } catch { } Interlocked.Exchange(ref nativeBusy, 0); }
         }
         public string Diagnostic()
         {
             var path = Exe;
-            var lines = new List<string> { "8PM PartyNite 0.2.1", "Executable: " + (string.IsNullOrWhiteSpace(path) ? "not detected" : Path.GetFileName(path)), "Process running: " + Running, "Host bitness: " + (Environment.Is64BitProcess ? "64-bit" : "32-bit"), "Saved room: " + RoomStatus, "Saved controller count: " + (ControllerCount?.ToString() ?? "unknown") };
+            var lines = new List<string> { "8PM PartyNite 0.3.0", "Executable: " + (string.IsNullOrWhiteSpace(path) ? "not detected" : Path.GetFileName(path)), "Process running: " + Running, "Host bitness: " + (Environment.Is64BitProcess ? "64-bit" : "32-bit"), "Saved room: " + RoomStatus, "Saved controller count: " + (ControllerCount?.ToString() ?? "unknown") };
             try
             {
                 var h = Window();
@@ -385,7 +410,7 @@ namespace PowerPad
                 }
                 catch (Exception e) { return label + ": " + e.Message; }
                 finally {
-                    if (minimizeAgain) try { MinimizeNative(h); } catch { }
+                    if (minimizeAgain || options.MinimizeAfterChanges) try { MinimizeNative(h); } catch { }
                     Interlocked.Exchange(ref nativeBusy, 0);
                 }
             });
@@ -400,86 +425,150 @@ namespace PowerPad
         {
             // Explicit user choice supersedes any pending startup preference.
             int generation = Interlocked.Increment(ref launchGeneration);
-            string result = SetRoomMode(secure, null, generation);
+            string result = "";
+            for (int attempt = 0; attempt < 6 && generation == Volatile.Read(ref launchGeneration); attempt++)
+            {
+                result = SetRoomMode(secure, null, generation);
+                if (!result.Contains("busy") && !result.Contains("not ready")) break;
+                Thread.Sleep(350);
+            }
             roomApplyStatus = result;
             return result;
+        }
+        [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
+        [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr h, ref Point point);
+        [DllImport("user32.dll")] private static extern IntPtr ChildWindowFromPointEx(IntPtr h, Point point, uint flags);
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out Rect rect);
+        [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SendMessageTimeout(
+            IntPtr h, uint message, UIntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+        private static void ClickRoomPoint(IntPtr window, System.Windows.Point point)
+        {
+            // Address only the verified QR Controller window/its actual child surface. No global mouse
+            // movement, no foreground activation, no clicks through a covering Playnite window.
+            var screen = new Point { X = (int)Math.Round(point.X), Y = (int)Math.Round(point.Y) };
+            var h = window;
+            for (int depth = 0; depth < 8; depth++)
+            {
+                var local = screen;
+                if (!ScreenToClient(h, ref local) || !GetClientRect(h, out var rect) ||
+                    local.X < 0 || local.Y < 0 || local.X >= rect.Right || local.Y >= rect.Bottom)
+                    throw new InvalidOperationException("Room control lies outside the QR Controller client area.");
+                var child = ChildWindowFromPointEx(h, local, 0x0001 | 0x0002 | 0x0004);
+                if (child == IntPtr.Zero || child == h) break;
+                h = child;
+            }
+            var p = screen;
+            if (!ScreenToClient(h, ref p) || p.X < 0 || p.Y < 0 || p.X > 32767 || p.Y > 32767)
+                throw new InvalidOperationException("Room control coordinates unavailable.");
+            var position = new IntPtr((p.Y << 16) | (p.X & 0xffff));
+            if (SendMessageTimeout(h, 0x0201, new UIntPtr(1), position, 2, 500, out _) == IntPtr.Zero)
+                throw new InvalidOperationException("Native room control did not accept the pointer action.");
+            if (SendMessageTimeout(h, 0x0202, UIntPtr.Zero, position, 2, 500, out _) == IntPtr.Zero)
+                throw new InvalidOperationException("Native room control did not complete the pointer action.");
+        }
+        private static string RoomSemantic(AutomationElement e) =>
+            Regex.Replace((e.Current.Name + " " + e.Current.AutomationId).ToLowerInvariant(), "[^a-z]", "");
+        private static bool RoomNamed(AutomationElement e)
+        {
+            var name = RoomSemantic(e);
+            return name.Contains("securelobby") || name.Contains("roomsecurity") || name.Contains("openroom") ||
+                name.Contains("roommode") || name.Contains("roomtoggle") || name.Contains("securitytoggle");
         }
         private string SetRoomMode(bool secure, int? expectedPid, int generation)
         {
             return NativeOperation("Room mode not changed", (root, token) => {
                 var window = Window();
                 GetWindowThreadProcessId(window, out uint pid);
-                if ((expectedPid.HasValue && pid != (uint)expectedPid.Value) ||
-                    generation != Volatile.Read(ref launchGeneration)) return "Room request cancelled.";
-                var open = Exact(root, "Open room", ControlType.Text, true);
-                var closed = Exact(root, "Secure lobby", ControlType.Text, true);
-                if (open == null || closed == null) return "Native room controls not ready.";
                 bool IsCurrent()
                 {
                     token.ThrowIfCancellationRequested();
-                    return generation == Volatile.Read(ref launchGeneration);
+                    return generation == Volatile.Read(ref launchGeneration) &&
+                        (!expectedPid.HasValue || pid == (uint)expectedPid.Value);
                 }
-                bool? saved = SecureLobby;
+                if (!IsCurrent()) return "Room request cancelled.";
                 var targetLabel = secure ? "Secure lobby" : "Open room";
-                var all = root.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>().ToList();
-                // First prefer a dedicated option with an exact accessible name and selection/action pattern.
-                var direct = all.Where(e => e.Current.IsEnabled && !e.Current.IsOffscreen &&
-                    string.Equals(e.Current.Name, targetLabel, StringComparison.OrdinalIgnoreCase) &&
+                var all = root.FindAll(TreeScope.Descendants, Condition.TrueCondition).Cast<AutomationElement>()
+                    .Where(e => e.Current.IsEnabled && !e.Current.IsOffscreen).ToList();
+                bool? saved = SecureLobby;
+                var direct = all.Where(e => string.Equals(e.Current.Name, targetLabel, StringComparison.OrdinalIgnoreCase) &&
                     (e.Current.ControlType == ControlType.RadioButton || e.Current.ControlType == ControlType.Button) &&
                     (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _) || e.TryGetCurrentPattern(InvokePattern.Pattern, out _))).ToList();
                 if (direct.Count == 1)
                 {
                     var e = direct[0];
-                    if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object selection) && ((SelectionItemPattern)selection).Current.IsSelected)
+                    if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object selection) &&
+                        ((SelectionItemPattern)selection).Current.IsSelected)
                         return saved == secure ? "Room mode: " + targetLabel : "Native selection disagrees with saved setting.";
                     if (!IsCurrent()) return "Room request cancelled.";
                     if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out selection)) ((SelectionItemPattern)selection).Select();
-                    else Invoke(e);
+                    else if (saved != secure) Invoke(e);
+                    else return "Saved room mode: " + targetLabel + " (native selection not exposed).";
                 }
                 else
                 {
-                    // The actual build exposes the two labels as Text elements. Identify a unique TogglePattern
-                    // in their immediate visual region (never click an arbitrary screen coordinate).
-                    var a = open.Current.BoundingRectangle;
-                    var b = closed.Current.BoundingRectangle;
-                    if (a.IsEmpty || b.IsEmpty) return "Native room controls not ready.";
-                    var band = System.Windows.Rect.Union(a, b);
-                    band.Inflate(24, 12);
-                    var candidates = all.Where(e => e.Current.IsEnabled && !e.Current.IsOffscreen &&
-                        e.TryGetCurrentPattern(TogglePattern.Pattern, out _) &&
-                        !e.Current.BoundingRectangle.IsEmpty &&
-                        band.IntersectsWith(e.Current.BoundingRectangle) &&
-                        e.Current.BoundingRectangle.Width <= band.Width + 48 &&
-                        e.Current.BoundingRectangle.Height <= band.Height + 30).ToList();
-                    if (candidates.Count != 1)
-                        return "Room control not uniquely accessible (" + candidates.Count + " nearby toggles). Use QR Controller's native room switch.";
-                    var e = candidates[0];
-                    if (!e.TryGetCurrentPattern(TogglePattern.Pattern, out object toggleObj)) return "Room switch unavailable.";
-                    var nativeToggle = (TogglePattern)toggleObj;
-                    var state = nativeToggle.Current.ToggleState;
-                    if (state == ToggleState.Indeterminate) return "Room switch state unavailable.";
-                    string semantic = (e.Current.Name + " " + e.Current.AutomationId).ToLowerInvariant();
-                    // Prefer an explicit meaning; on the observed left-open/right-secure switch, ON is secure.
-                    bool onMeansSecure = semantic.Contains("secure") ||
-                        (!semantic.Contains("open room") && !semantic.Contains("openroom") && b.Left >= a.Left);
-                    bool liveSecure = (state == ToggleState.On) == onMeansSecure;
-                    string decision = RoomPreference.LiveAction(secure, liveSecure, saved);
-                    if (decision == "confirmed") return "Room mode: " + targetLabel;
-                    if (decision != "toggle")
-                        return "Room mode state disagrees with saved setting; no blind toggle performed.";
-                    if (!IsCurrent()) return "Room request cancelled.";
-                    nativeToggle.Toggle();
+                    var labelsOpen = all.Where(e => e.Current.ControlType == ControlType.Text &&
+                        string.Equals(e.Current.Name, "Open room", StringComparison.OrdinalIgnoreCase)).ToList();
+                    var labelsSecure = all.Where(e => e.Current.ControlType == ControlType.Text &&
+                        string.Equals(e.Current.Name, "Secure lobby", StringComparison.OrdinalIgnoreCase)).ToList();
+                    var a = labelsOpen.Count == 1 ? labelsOpen[0].Current.BoundingRectangle : System.Windows.Rect.Empty;
+                    var b = labelsSecure.Count == 1 ? labelsSecure[0].Current.BoundingRectangle : System.Windows.Rect.Empty;
+                    double x = 0, y = 0;
+                    bool gap = !a.IsEmpty && !b.IsEmpty && RoomGeometry.TryGap(a.Right, b.Left,
+                        a.Top + a.Height / 2, b.Top + b.Height / 2, Math.Max(a.Height, b.Height), out x, out y);
+                    var point = new System.Windows.Point(x, y);
+                    bool InGap(AutomationElement e)
+                    {
+                        var r = e.Current.BoundingRectangle;
+                        return gap && !r.IsEmpty && r.Contains(point) &&
+                            r.Width <= b.Left - a.Right + 48 && r.Height <= Math.Max(a.Height, b.Height) + 40;
+                    }
+                    var toggles = all.Where(e => e.TryGetCurrentPattern(TogglePattern.Pattern, out _) &&
+                        (RoomNamed(e) || InGap(e))).ToList();
+                    if (toggles.Count == 1)
+                    {
+                        var e = toggles[0];
+                        if (!e.TryGetCurrentPattern(TogglePattern.Pattern, out object obj)) return "Native room controls not ready.";
+                        var toggle = (TogglePattern)obj;
+                        var state = toggle.Current.ToggleState;
+                        if (state == ToggleState.Indeterminate) return "Room switch state unavailable.";
+                        string semantic = RoomSemantic(e);
+                        bool onMeansSecure = semantic.Contains("secure") || semantic.Contains("roomsecurity") ||
+                            (!semantic.Contains("openroom") && gap);
+                        if (!onMeansSecure && !semantic.Contains("openroom")) return "Room switch meaning unavailable.";
+                        string decision = RoomPreference.LiveAction(secure, (state == ToggleState.On) == onMeansSecure, saved);
+                        if (decision == "confirmed") return "Room mode: " + targetLabel;
+                        if (decision != "toggle") return "Room mode state disagrees with saved setting; no blind toggle performed.";
+                        if (!IsCurrent()) return "Room request cancelled.";
+                        toggle.Toggle();
+                    }
+                    else
+                    {
+                        // Some WebView versions expose a custom switch as a button, not TogglePattern.
+                        // Saved state is required before taking a single non-idempotent action.
+                        if (!saved.HasValue) return "Native room controls not ready (saved state unavailable).";
+                        if (saved.Value == secure) return "Saved room mode: " + targetLabel + " (native state not exposed).";
+                        if (toggles.Count > 1) return "Room switch ambiguous; no action performed.";
+                        var buttons = all.Where(e => e.Current.ControlType != ControlType.Text &&
+                            (RoomNamed(e) || InGap(e)) && e.TryGetCurrentPattern(InvokePattern.Pattern, out _)).ToList();
+                        if (!IsCurrent()) return "Room request cancelled.";
+                        if (buttons.Count == 1) Invoke(buttons[0]);
+                        else if (buttons.Count == 0 && gap)
+                        {
+                            // WebView accessibility can omit the switch completely. The two unique adjacent
+                            // labels identify its compact gap; target only that native client point.
+                            ClickRoomPoint(window, point);
+                        }
+                        else return "Native room controls not ready (switch not uniquely identified).";
+                    }
                 }
-                // The integration probe confirmed the native action changes SecureLobbyEnabled.
-                // Require readback; never claim a click alone was successful.
-                for (int i = 0; i < 18; i++)
+                for (int i = 0; i < 25; i++)
                 {
                     Thread.Sleep(100);
                     if (!IsCurrent()) return "Room request cancelled.";
-                    if (SecureLobby == secure) return "Room mode: " + targetLabel;
+                    if (SecureLobby == secure) return "Room mode: " + targetLabel + " (setting verified).";
                 }
                 return "Room action requested but QR Controller did not confirm the setting. Check its native switch.";
-            }, 5000);
+            }, 6500);
         }
         public string AdjustControllerCount(int delta) =>
             NativeOperation("Controller count unchanged", (root, token) => {
@@ -580,3 +669,4 @@ namespace PowerPad
         }
     }
 }
+
