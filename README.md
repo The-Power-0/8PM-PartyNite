@@ -1,39 +1,56 @@
+<div align="center">
+
 # PowerPad
 
-Session-wide phone controller integration for Playnite and optional Aniki ReMake theme integration. Built for party games, local multiplayer and living-room PCs.
+**One party. One controller session.**
 
-## Install
+Session-wide QR Controller integration and linked game profiles for Playnite.
 
-Download the .pext from [Releases](https://github.com/The-Power-0/PowerPad/releases), open it with Playnite 10, install and restart. For portable/manual installation, extract the ZIP into a new folder inside Playnite's Extensions directory (extension.yaml at the folder root). PowerPad requires Windows, Playnite 10, .NET Framework 4.8, and a separately installed licensed copy of QR Controller.
+[![Releases: Preview](https://img.shields.io/badge/Releases-Preview-DC1734?style=for-the-badge&logo=github&logoColor=white)](https://github.com/The-Power-0/PowerPad/releases)
+[![Platform: Windows / Playnite 10](https://img.shields.io/badge/Platform-Windows%20%2F%20Playnite%2010-30303B?style=for-the-badge)](https://the-power-0.github.io/projects/powerpad/)
+[![Docs: Setup & Reference](https://img.shields.io/badge/Docs-Setup%20%26%20Reference-DC1734?style=for-the-badge)](https://the-power-0.github.io/projects/powerpad/)
+[![License: See repository](https://img.shields.io/badge/License-See%20repository-506B84?style=for-the-badge)](https://the-power-0.github.io/projects/powerpad/)
 
-## Use
+[Documentation](https://the-power-0.github.io/projects/powerpad/) · [Release information](https://github.com/The-Power-0/PowerPad/releases) · [Integrations](https://the-power-0.github.io/integrations/) · [Issues](https://github.com/The-Power-0/PowerPad/issues)
 
-- Desktop: Extensions > PowerPad > Phone controllers, or right-click a game and choose PowerPad > Link QR Controller profile.
-- Fullscreen: Ctrl+Shift+J while Playnite is focused, or use the registered `playnite://powerpad/` link. The URI opens the panel only; it never enables or disables a session.
-- Turn on the session once. QR Controller will start (or an already running instance is adopted). Disable it explicitly when the session ends; PowerPad never kills the process. A QR Controller instance started independently is left running on disable.
-- Leave the toggle off for physical-controller play. Game launches and exits no longer invoke any QR Controller lifecycle action.
-- QR Controller is auto-detected from Steam libraries; manually browse to its executable if needed. Choose a profile and map it to a game by Playnite's stable GUID. Use the optional default profile to return to a navigation layout.
-- PowerPad uses exact Windows accessibility names or AutomationIds, with an optional profile picker control. Inspect accessible controls while QR Controller is showing the correct screen, copy the unique name/ID into the picker/profile fields, and use Test profile now. If the current QR Controller version does not expose accessible profile actions, switch it manually. There is no assumed CLI or undocumented protocol.
-- Use Open QR Controller to bring its native window forward. Open the join screen, return to Playnite via Alt+Tab, reopen PowerPad and choose Show & scan QR to temporarily foreground the window and decode its actual QR payload in memory. Try background import is also available; if capture is unavailable, paste its current join link. Settings & diagnostics provides a copyable report of process/window status and accessible controls. Do not reuse stale links. No join URL is saved on disk or sent to a server.
+</div>
 
-## Session rules
+---
 
-| Event | Disabled | Enabled |
-|---|---|---|
-| Playnite opens | No launch (default) | Restores only if remember mode opted in |
-| Game starts | No QR Controller action | Request linked profile, if any |
-| Game ends/cancels | No action | Optionally request default after final tracked game |
-| Toggle off | No action | Gracefully close only the process PowerPad started |
-| QR Controller exits unexpectedly | No action | User must explicitly enable again; no game event starts it |
+## Features
 
-Native selections are best effort. An accessible selection is checked when supported; an invocation alone is reported as unverified. Profile operations are bounded and fail open so games can still launch. PowerPad never changes virtual device counts automatically or promises a game supports more players than it actually does. QR Controller owns layouts and player assignments; connection persistence depends on its own behavior.
+- **Explicit session toggle independent of individual games.**
+- **Game-to-controller-profile association.**
+- **Native join-QR capture and diagnostics.**
+- **Optional Aniki ReMake theme integration.**
 
-## Aniki ReMake
+## Get started
 
-See [theme integration](docs/aniki.md). PowerPad exposes a standard Playnite theme element and does not fork or overwrite your existing Aniki installation. Adding a controller-focusable quick-access entry requires theme support or a local, version-specific theme customization.
+**Documented release:** [v0.1.1](https://github.com/The-Power-0/PowerPad/releases/tag/v0.1.1). Install the .pext through Playnite 10 and restart. A separately installed, licensed QR Controller is required. Enable the session only when you want phone controllers; local interoperability still needs validation.
 
-## Development
+Open Extensions → PowerPad → Phone controllers, or Ctrl+Shift+J in Fullscreen. Session and game profile behavior are detailed in the guide.
 
-Windows CI runs the pure session logic harness and builds against the public Playnite SDK. `dotnet run --project tests/PowerPad.Tests.csproj` and `dotnet build src/PowerPad.csproj -c Release`. The preview package is not a guarantee of successful end-to-end QR Controller / Aniki interoperability. Please test on your Windows PC before a party.
+Preview: actual QR rendering, profile accessibility and Aniki controller navigation require local validation. No live player count or game controller-support guarantee.
 
-PowerPad is independent of Playnite, QR Controller and Aniki ReMake, and does not distribute their assets or software. 
+## Documentation
+
+| Where to go | What's there |
+| --- | --- |
+| **[PowerPad guide](https://the-power-0.github.io/projects/powerpad/)** | Installation, configuration, compatibility, technical reference and troubleshooting |
+| [Documentation source](https://github.com/The-Power-0/The-Power-0.github.io/blob/main/projects/powerpad.md) | Version-controlled Markdown reference, also available if Pages is temporarily offline |
+| [Integrations & workflows](https://the-power-0.github.io/integrations/) | How The Power and 8PM projects fit together |
+| [GitHub Releases](https://github.com/The-Power-0/PowerPad/releases) | Current release notes, downloads and checksums when supplied |
+
+## Credits & license
+
+Independent of Playnite, QR Controller and Aniki ReMake; does not distribute their software or assets. See the repository notices and [documentation](https://the-power-0.github.io/projects/powerpad/).
+
+---
+
+<div align="center">
+
+**PowerPad** · The Power software family
+
+[All projects](https://the-power-0.github.io/) · [Source & issues](https://github.com/The-Power-0/PowerPad)
+
+</div>
