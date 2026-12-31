@@ -64,6 +64,44 @@ static class Program
         Check(!RoomGeometry.TryGap(100, 400, 80, 82, 20, out _, out _), "distant labels rejected");
         Check(!RoomGeometry.TryGap(100, 140, 80, 130, 20, out _, out _), "different rows rejected");
         Check(new Options().MinimizeAfterChanges, "minimize after changes on by default");
+        var elite = new GamingDevice { present = true, gamingDevice = true,
+            deviceInstancePath = @"HID\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&0002045E_PID&0B22\8&abc&0&0000",
+            baseContainerDeviceInstancePath = @"BTHLEDEVICE\{00001812-0000-1000-8000-00805F9B34FB}_DEV_VID&0002045E_PID&0B22\8&elite" };
+        var blue = new GamingDevice { present = true, gamingDevice = true,
+            deviceInstancePath = @"HID\VID_045E&PID_0B13\8&blue&0&0000",
+            baseContainerDeviceInstancePath = @"BTHENUM\{00001124-0000-1000-8000-00805F9B34FB}_VID&0002045E_PID&0B13\8&blue",
+            xusbDeviceInstancePath = @"XUSB\VID_045E&PID_0B13\8&blue" };
+        var phones = Enumerable.Range(1, 8).Select(n => new GamingContainer { friendlyName = "QR Controller " + n,
+            devices = new List<GamingDevice> { new GamingDevice { present = true, gamingDevice = true,
+                deviceInstancePath = @"HID\VID_045E&PID_028E\virtual" + n,
+                baseContainerDeviceInstancePath = @"USB\VID_045E&PID_028E\virtual" + n } } }).ToList();
+        var inventory = phones.Concat(new[] {new GamingContainer { friendlyName = "Elite Series 2", devices = new List<GamingDevice> { elite } }}).ToList();
+        var selectedPads = IsolationPolicy.Discover(inventory);
+        Check(selectedPads.Count == 1 && selectedPads[0].Paths.Count == 2 && selectedPads[0].Paths.Contains(elite.deviceInstancePath) &&
+            selectedPads[0].Paths.Contains(elite.baseContainerDeviceInstancePath), "Elite BLE selected; eight virtual phones excluded");
+        elite.present = false;
+        inventory.Add(new GamingContainer { friendlyName = "Xbox Series blue", devices = new List<GamingDevice> { blue } });
+        selectedPads = IsolationPolicy.Discover(inventory);
+        Check(selectedPads.Count == 1 && selectedPads[0].Paths.Count == 3 && selectedPads[0].Paths.Contains(blue.xusbDeviceInstancePath),
+            "Series Bluetooth selected including companion XUSB path");
+        elite.present = true;
+        Check(IsolationPolicy.Discover(inventory).Count == 2, "multiple physical controllers detected rather than guessed");
+        elite.present = false; blue.present = false;
+        Check(IsolationPolicy.Discover(inventory).Count == 0, "no connected physical Xbox leaves phone devices alone");
+        Check(!IsolationPolicy.KnownXboxPath(@"HID\VID_045E&PID_028E\Virtual") &&
+            !IsolationPolicy.KnownXboxPath(@"HID\VID_1234&PID_0B13\Virtual"), "virtual Xbox and non-Microsoft product rejected");
+        Check(IsolationPolicy.ProbeClear("XINPUT 0\nDINPUT 028e045e000000000000504944564944\nOK\n"), "DInput virtual phone controller is permitted");
+        Check(!IsolationPolicy.ProbeClear("XINPUT 1\nOK\n"), "extra XInput controller blocks launch");
+        Check(!IsolationPolicy.ProbeClear("XINPUT 0\nDINPUT 0b22045e000000000000504944564944\nOK\n"), "exposed physical Elite DInput blocks launch");
+        Check(!IsolationPolicy.ProbeClear("XINPUT 0\n"), "incomplete probe blocks launch");
+        string playnite = @"C:\Playnite\Playnite.FullscreenApp.exe";
+        string cli = @"C:\HidHide\HidHideCLI.exe";
+        Check(IsolationPolicy.ConfigurationCompatible(false, false, Array.Empty<string>(), new[] {cli}, null, playnite, cli), "clean driver config accepted");
+        Check(IsolationPolicy.ConfigurationCompatible(false, true, new[] {blue.deviceInstancePath}, new[] {cli, playnite}, new[] {blue.deviceInstancePath}, playnite, cli), "owned hide lease accepted");
+        Check(!IsolationPolicy.ConfigurationCompatible(true, true, Array.Empty<string>(), new[] {cli}, null, playnite, cli), "inverse cloak refused");
+        Check(!IsolationPolicy.ConfigurationCompatible(false, true, new[] {elite.deviceInstancePath}, new[] {cli}, null, playnite, cli), "unowned hidden device preserved");
+        Check(!IsolationPolicy.ConfigurationCompatible(false, false, Array.Empty<string>(), new[] {cli, @"C:\Steam\steam.exe"}, null, playnite, cli), "game/Steam allowlist conflict refused");
+        Check(new Options().IsolatePhysicalXbox, "new party sessions reserve the host Xbox by default");
         var temp = Path.Combine(Path.GetTempPath(), "powerpad-test-" + Guid.NewGuid());
         try
         {

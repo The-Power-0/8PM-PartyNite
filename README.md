@@ -28,9 +28,11 @@ QR Controller integration, game-specific layouts and background party sessions f
 - **Saved links** — view, edit or remove existing game/profile and controller-count associations.
 - **Window management** — automatically minimize QR Controller after native changes and background import (configurable).
 
+- **Controller isolation** — reserve a single Xbox Series / Elite Series 2 controller for Playnite while the QR Controller DInput session is on. Independently checks game-facing enumeration before launch and restores owned HidHide rules on session end.
+
 ## Get started
 
-Install the .pext from [Releases](https://github.com/The-Power-0/8PM-PartyNite/releases), restart Playnite 10 and open Extensions → 8PM PartyNite. A separately installed, licensed QR Controller is required. The quick session toggle does not open the management panel.
+Install the .pext from [Releases](https://github.com/The-Power-0/8PM-PartyNite/releases), restart Playnite 10 and open Extensions → 8PM PartyNite. A separately installed, licensed QR Controller is required. The quick session toggle does not open the management panel on success. If reserving a physical Xbox, install the official [HidHide driver](https://github.com/nefarius/HidHide/releases/latest) once, reboot if needed, and close its Configuration Client. See [controller isolation setup](docs/controller-isolation.md).
 
 Previously **PowerPad**: the extension GUID, DLL identity and settings are retained so existing mappings survive an in-place update. Open Room is an explicit preference; the live toggle also saves the startup preference. PartyNite reapplies the choice through the native room control after initialization and provides a live toggle, with readback verification. The preview uses native accessibility controls; live automation, background capture and window behavior depend on the installed QR Controller build.
 

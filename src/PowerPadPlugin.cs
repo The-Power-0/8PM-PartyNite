@@ -24,6 +24,10 @@ namespace PowerPad
         private readonly Options options;
         private readonly WindowsHost host;
         private readonly Session session;
+        private readonly ControllerIsolation isolation = new ControllerIsolation();
+        private Task isolationTask;
+        private int consecutiveMissingQr;
+        private int isolationTicks;
         private readonly ILogger logger = LogManager.GetLogger();
         private Window panel;
         private Window appWindow;
@@ -49,16 +53,66 @@ namespace PowerPad
         {
             logger.Info("8PM PartyNite: " + status);
         }
+        private string EnableParty()
+        {
+            consecutiveMissingQr = 0;
+            if (options.IsolatePhysicalXbox)
+            {
+                var result = isolation.Activate();
+                if (!result.Configured)
+                {
+                    string message = result.Message;
+                    if (isolation.HasLease) message += " " + isolation.Restore().Message;
+                    return message;
+                }
+            }
+            else if (isolation.HasLease)
+            {
+                var restored = isolation.Restore();
+                if (!restored.Ready) return restored.Message;
+            }
+            string started = session.Enable();
+            if (!session.Enabled) return started + " " + isolation.Restore().Message;
+            return started + (options.IsolatePhysicalXbox ? " " + isolation.Status : "");
+        }
+        private string DisableParty()
+        {
+            string stopped = session.Enabled ? session.Disable() : "Phone controllers off.";
+            var restored = isolation.Restore();
+            return stopped + " " + restored.Message;
+        }
         public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
         {
             appWindow = PlayniteApi.Dialogs.GetCurrentAppWindow();
             if (appWindow != null) appWindow.PreviewKeyDown += AppKeyDown;
-            if (options.RememberSession && options.RestoreEnabled) Report(session.Enable());
+            if (isolation.HasLease) Report(isolation.Restore().Message);
+            if (options.RememberSession && options.RestoreEnabled)
+            {
+                Report(EnableParty());
+                if (!session.Enabled) Application.Current.Dispatcher.BeginInvoke(new Action(() => OpenPanel()));
+            }
             controllerInput = new ControllerInput(() => panel, () => !session.HasActiveGame, () => OpenPanel());
             recoveryTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
             recoveryTimer.Tick += (_, __) => {
                 if (session.Enabled && !session.HasActiveGame)
-                    try { host.RefreshRunningProcess(); } catch (Exception e) { Report("Room synchronization: " + e.Message); }
+                {
+                    try
+                    {
+                        if (host.Running) { consecutiveMissingQr = 0; host.RefreshRunningProcess(); }
+                        else if (++consecutiveMissingQr >= 5)
+                        {
+                            Report(DisableParty()); options.RestoreEnabled = false; Save();
+                            return;
+                        }
+                    } catch (Exception e) { Report("Room synchronization: " + e.Message); }
+                }
+                // Also watch reconnections between games; serializes with enable/disable and launch verification.
+                if (++isolationTicks >= 3)
+                {
+                    isolationTicks = 0;
+                    if (session.Enabled && options.IsolatePhysicalXbox && (isolationTask == null || isolationTask.IsCompleted))
+                        isolationTask = Task.Run(() => isolation.Ensure());
+                }
             };
             recoveryTimer.Start();
         }
@@ -76,12 +130,25 @@ namespace PowerPad
             controllerInput?.Dispose(); recoveryTimer?.Stop();
             options.RestoreEnabled = options.RememberSession && session.Enabled;
             Save();
-            if (session.Enabled) Report(session.Disable());
+            if (session.Enabled || isolation.HasLease) Report(DisableParty());
         }
         public override void OnGameStarting(OnGameStartingEventArgs args)
         {
-            Application.Current.Dispatcher.BeginInvoke(new Action(() => panel?.Close()));
             if (session.Enabled) Report(session.GameStarting(args.Game.Id.ToString()));
+            // Check after the linked layout and controller-count changes, immediately before the game starts.
+            IsolationResult result = null;
+            if (session.Enabled && options.IsolatePhysicalXbox) result = isolation.Ensure();
+            else if (isolation.HasLease) result = isolation.Restore();
+            if (result != null && !result.Ready)
+            {
+                // Actual new, non-allowlisted process must see no physical Xbox / XInput.
+                args.CancelStartup = true;
+                if (session.Enabled) Report(session.GameEnded(args.Game.Id.ToString()));
+                Report("Game launch cancelled: " + result.Message);
+                Application.Current.Dispatcher.BeginInvoke(new Action(() => OpenPanel()));
+                return;
+            }
+            Application.Current.Dispatcher.BeginInvoke(new Action(() => panel?.Close()));
         }
         public override void OnGameStopped(OnGameStoppedEventArgs args)
         {
@@ -107,8 +174,8 @@ namespace PowerPad
             Application.Current.Dispatcher.BeginInvoke(new Action(() => {
                 // Do not open either management panel for a simple session toggle.
                 if (panel != null) panel.Close();
-                if (session.Enabled) Report(session.Disable());
-                else Report(session.Enable());
+                if (session.Enabled) Report(DisableParty());
+                else { Report(EnableParty()); if (!session.Enabled) OpenPanel(); }
                 sessionJoinLink = null;
                 options.RestoreEnabled = options.RememberSession && session.Enabled;
                 Save();
@@ -321,6 +388,21 @@ namespace PowerPad
             var autoMinimize = new CheckBox { Style = null, FocusVisualStyle = FocusOutline(), Foreground = Text, FontSize = 16,
                 IsChecked = options.MinimizeAfterChanges, Content = "Minimize QR Controller after PartyNite operations" };
             joinPage.Children.Add(autoMinimize);
+            joinPage.Children.Add(Label("Host controller isolation", 21));
+            var isolateXbox = new CheckBox { Style = null, FocusVisualStyle = FocusOutline(), Foreground = Text, FontSize = 16,
+                IsChecked = options.IsolatePhysicalXbox, Content = "Reserve the physical Xbox controller for Playnite" };
+            joinPage.Children.Add(isolateXbox);
+            var isolationFeedback = Label(isolation.Status, 15, Muted);
+            joinPage.Children.Add(isolationFeedback);
+            var isolationActions = new WrapPanel();
+            var retryIsolation = ActionButton("Check / restore Xbox access", () => {});
+            isolationActions.Children.Add(retryIsolation);
+            isolationActions.Children.Add(ActionButton("Get HidHide driver", () => {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/nefarius/HidHide/releases/latest") { UseShellExecute = true }); }
+                catch (Exception e) { Say(e.Message); }
+            }));
+            joinPage.Children.Add(isolationActions);
+            joinPage.Children.Add(Label("With the phone session on, games must see only the DInput phones. Install the official HidHide driver once. If asked, power-cycle the physical pad to refresh its device stack.", 14, Muted));
             joinPage.Children.Add(Label("Join from your phone", 22));
             joinPage.Children.Add(Label("Import the join code in the background without switching away from Playnite.", 15, Muted));
             var qrFrame = new Border { Background = Surface, CornerRadius = new CornerRadius(8),
@@ -352,6 +434,9 @@ namespace PowerPad
                 minus.IsEnabled = !busy && session.Enabled && !session.HasActiveGame && (!count.HasValue || count.Value > 1);
                 plus.IsEnabled = !busy && session.Enabled && !session.HasActiveGame && (!count.HasValue || count.Value < 32);
                 roomMode.IsEnabled = minimized.IsEnabled = autoMinimize.IsEnabled = !busy;
+                isolateXbox.IsEnabled = !busy && !session.Enabled;
+                isolationFeedback.Text = isolation.Status;
+                retryIsolation.IsEnabled = !busy;
                 exe.IsEnabled = browse.IsEnabled = !session.Enabled && !busy;
                 joinRow.IsEnabled = session.Enabled && !busy;
                 liveRoom.IsEnabled = !busy && session.Enabled && host.SecureLobby.HasValue;
@@ -372,6 +457,7 @@ namespace PowerPad
                 options.RememberSession = remember.IsChecked == true;
                 options.StartMinimized = minimized.IsChecked == true;
                 options.MinimizeAfterChanges = autoMinimize.IsChecked == true;
+                options.IsolatePhysicalXbox = isolateXbox.IsChecked == true;
                 options.RoomMode = roomMode.SelectedItem as string ?? RoomPreference.Keep;
                 options.RestoreEnabled = options.RememberSession && session.Enabled;
                 Save();
@@ -397,13 +483,12 @@ namespace PowerPad
                     SaveInputs();
                     if (session.Enabled)
                     {
-                        Report(session.Disable());
+                        Say(DisableParty());
                         sessionJoinLink = null;
                         code.Source = null;
                     }
-                    else { sessionJoinLink = null; code.Source = null; Report(session.Enable()); }
+                    else { sessionJoinLink = null; code.Source = null; Say(EnableParty()); }
                     options.RestoreEnabled = options.RememberSession && session.Enabled; Save();
-                    Say(session.Status);
                     RestorePanelFocus();
                 } catch (Exception e) { Say(e.Message); }
                 Refresh();
@@ -411,6 +496,23 @@ namespace PowerPad
             remember.Click += (_, __) => { try { SaveInputs(); Say("Session preference saved."); } catch (Exception e) { Say(e.Message); } };
             minimized.Click += (_, __) => { try { SaveInputs(); Say("Startup preference saved."); } catch (Exception e) { Say(e.Message); } };
             autoMinimize.Click += (_, __) => { try { SaveInputs(); Say("Window preference saved."); } catch (Exception e) { Say(e.Message); } };
+            isolateXbox.Click += (_, __) => {
+                try { SaveInputs(); Say(options.IsolatePhysicalXbox ? "Xbox will be reserved when the party session starts." : isolation.Restore().Message); }
+                catch (Exception e) { Say(e.Message); }
+                Refresh();
+            };
+            retryIsolation.Click += async (_, __) => {
+                if (busy) return;
+                busy = true; Refresh();
+                try
+                {
+                    bool active = session.Enabled && options.IsolatePhysicalXbox;
+                    var check = await Task.Run(() => active ? isolation.Ensure() : isolation.Restore());
+                    Say(check.Message);
+                }
+                catch (Exception e) { Say(e.Message); }
+                finally { busy = false; if (panel == w) { Refresh(); RestorePanelFocus(); } }
+            };
             roomMode.SelectionChanged += (_, __) => { try { SaveInputs(); Say("Room preference saved for the next native startup."); } catch (Exception e) { Say(e.Message); } };
             async Task AdjustCount(int delta)
             {

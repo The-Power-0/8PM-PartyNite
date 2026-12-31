@@ -1,10 +1,13 @@
-## 8PM PartyNite Extension 0.3.0 — Fullscreen Party Controls
+## 8PM PartyNite Extension 0.4.0 — Controller Isolation
 
-- Open PartyNite from focused Playnite with **Start + Back/View** on an XInput controller. Navigate with the D-pad or left stick, A to select, B to close, and left/right to change dropdown choices. Ctrl+Shift+J and the existing menu/theme entry still work.
-- A **Saved links** page shows all saved game-to-layout associations and optional count overrides; edit or remove existing mappings, including stale game IDs.
-- Live room choices persist as the next-start preference. Room synchronization also runs after attaching to an already-running or restarted QR Controller.
-- Expanded room control discovery supports named options, native toggle or invoke patterns, and a tightly bounded native-window pointer fallback for the compact open/secure switch. Setting readback is required to confirm changes; ambiguous or unverified actions are reported.
-- QR Controller is minimized after native layout, count, room and background QR operations by default. This can be disabled separately from minimized startup.
-- Existing extension ID, settings, profile mappings, and background QR workflow are retained.
+- **Playnite-only Xbox controller:** enabled by default for party sessions. Reserve the connected physical Xbox Series or Elite Series 2 controller for Playnite while using eight QR Controller DirectInput devices in games.
+- Uses the official, separately installed HidHide driver. Detects supported physical Bluetooth/USB device instance paths and companion XInput paths, never a wildcard or virtual Xbox 360 controller.
+- Independently checks game-facing XInput and DirectInput enumeration after applying rules and after each game's saved layout/count changes. A Playnite game launch is cancelled if a physical Xbox or any additional XInput device remains visible.
+- Tracks reconnections during the session; a different supported host controller can be picked up when it reconnects. Turning PartyNite off restores only rules owned by PartyNite. A persistent restoration journal supports recovery after an interrupted session when Playnite restarts.
+- The global HidHide allowlist cannot safely combine arbitrary external profiles with strict isolation. Existing unrelated application/device rules and inverse mode are not overwritten; PartyNite reports the conflict.
+- If a new device stack is required, reconnect/power-cycle the controller and retry. If Playnite is already elevated, PartyNite can try restarting the identified Xbox device parent. It does not launch an unsolicited UAC prompt or restart the computer.
+- All 0.3.0 features and saved profile/settings data remain intact. No driver is redistributed.
 
-Windows build and automated session, controller-input and room-geometry tests gate publication. Real-machine acceptance testing is still necessary for the exact QR Controller WebView build and controller drivers. XInput supports up to four menu-navigation slots; game controller assignment/count is unchanged.
+One-time setup: [install official HidHide](https://github.com/nefarius/HidHide/releases/latest), reboot if required, and close HidHide Configuration Client. Enable the phone session with only one supported physical Xbox connected. The session panel shows isolation state. If you use non-DInput phone layouts, turn off the reservation option before starting a party session.
+
+Windows build, policy tests and an independent probe smoke test gate publication. Real Bluetooth/USB hardware, HidHide driver behavior, and individual games/emulators still require a live acceptance test. HidHide cannot block all Raw Input access, and a game already running when a new controller connects can retain old handles.

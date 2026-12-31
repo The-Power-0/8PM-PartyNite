@@ -12,6 +12,7 @@ namespace PowerPad
         public string ProfilePicker { get; set; } = "";
         public bool StartMinimized { get; set; } = true;
         public bool MinimizeAfterChanges { get; set; } = true;
+        public bool IsolatePhysicalXbox { get; set; } = true;
         public string RoomMode { get; set; } = RoomPreference.Keep;
         public Dictionary<string, int> GameControllerCounts { get; set; } = new Dictionary<string, int>();
         public Dictionary<string, string> Games { get; set; } = new Dictionary<string, string>();
