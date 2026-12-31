@@ -75,6 +75,24 @@ namespace PowerPad
                 lines.Contains("XINPUT 0") && lines.LastOrDefault() == "OK" &&
                 !lines.Where(l => l.StartsWith("DINPUT ", StringComparison.Ordinal)).Any(l => PhysicalProductGuid(l.Substring(7)));
         }
+        public static string CommandFailure(string component, string args, int exitCode)
+        {
+            bool probe = string.Equals(component, "PartyNite.InputProbe.exe", StringComparison.OrdinalIgnoreCase);
+            bool hidhide = string.Equals(component, "HidHideCLI.exe", StringComparison.OrdinalIgnoreCase);
+            string label = probe ? "Independent controller probe" : hidhide ? "HidHide CLI" : component;
+            string operation = hidhide ? string.Join(" ", Regex.Matches(args ?? "", @"(?<!\S)--[a-z][a-z-]*(?=\s|$)")
+                .Cast<Match>().Select(m => m.Value)) : "";
+            if (!string.IsNullOrEmpty(operation)) label += " (" + operation + ")";
+            string code = exitCode + " / 0x" + unchecked((uint)exitCode).ToString("X8");
+            if (exitCode == unchecked((int)0xC0000005))
+                return label + " crashed during execution (access violation " + code + "). " +
+                    (probe ? "Input verification failed; game launch remains blocked." : "Check the HidHide installation and driver.");
+            if (exitCode == 5 && hidhide)
+                return label + " was denied access (" + code + "). Close HidHide Configuration Client and check the driver.";
+            return label + " failed (" + code + "). " +
+                (probe ? "Input verification failed; game launch remains blocked." :
+                    hidhide ? "Close HidHide Configuration Client and check the driver." : "Check the Windows device operation.");
+        }
         public static bool ConfigurationCompatible(bool inverse, bool cloak, IEnumerable<string> hidden, IEnumerable<string> applications,
             IEnumerable<string> ownedPaths, string playnite, string cli)
         {

@@ -46,7 +46,7 @@ namespace PowerPad
         private static HttpClient NewClient()
         {
             var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(2) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("8PM-PartyNite/0.4.1");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("8PM-PartyNite/0.4.2");
             return http;
         }
         private static async Task<HidHideRelease> FetchRelease(HttpClient client, CancellationToken token)

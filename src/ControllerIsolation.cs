@@ -62,21 +62,32 @@ namespace PowerPad
         }
         private static string Run(string executable, string args, int timeout = 6000)
         {
-            if (string.IsNullOrEmpty(executable) || !File.Exists(executable)) throw new InvalidOperationException("Required controller isolation component is missing.");
+            string component = string.IsNullOrEmpty(executable) ? "Controller isolation component" : Path.GetFileName(executable);
+            if (string.IsNullOrEmpty(executable) || !File.Exists(executable)) throw new InvalidOperationException(component + " is missing.");
             using (var p = Process.Start(new ProcessStartInfo(executable, args) {
                 UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
                 CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(executable)
             }))
             {
-                if (p == null) throw new InvalidOperationException("Could not start controller isolation component.");
+                if (p == null) throw new InvalidOperationException("Could not start " + component + ".");
                 var output = p.StandardOutput.ReadToEndAsync(); var error = p.StandardError.ReadToEndAsync();
                 if (!p.WaitForExit(timeout))
                 {
                     try { p.Kill(); } catch { }
-                    throw new InvalidOperationException("Controller isolation operation timed out.");
+                    throw new InvalidOperationException(component + " timed out; controller isolation cannot be verified.");
                 }
                 p.WaitForExit();
-                if (p.ExitCode != 0) throw new InvalidOperationException("Controller isolation command failed (" + p.ExitCode + "). Close the HidHide Configuration Client and check the driver.");
+                if (p.ExitCode != 0)
+                {
+                    string detail = IsolationPolicy.CommandFailure(component, args, p.ExitCode);
+                    if (string.Equals(component, "PartyNite.InputProbe.exe", StringComparison.OrdinalIgnoreCase))
+                    {
+                        // The native probe emits only fixed operation/error labels, not hardware paths.
+                        string diagnostic = error.GetAwaiter().GetResult().Trim();
+                        if (!string.IsNullOrWhiteSpace(diagnostic)) detail += " " + diagnostic.Substring(0, Math.Min(200, diagnostic.Length));
+                    }
+                    throw new InvalidOperationException(detail);
+                }
                 return output.GetAwaiter().GetResult();
             }
         }
@@ -112,7 +123,7 @@ namespace PowerPad
                 var state = ReadState(cli);
                 return state.Inverse ? "Driver responds; inverse mode is incompatible with PartyNite isolation." : "Driver responds.";
             }
-            catch { return "Driver is not responding; close HidHide Configuration Client, or reboot if required."; }
+            catch (Exception e) { return "HidHide driver check failed: " + e.Message; }
         }
         private static IReadOnlyList<PhysicalXbox> Inventory(string cli)
         {

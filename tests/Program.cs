@@ -135,6 +135,11 @@ static class Program
             }
             finally { File.Delete(unsigned); }
         }
+        var probeCrash = IsolationPolicy.CommandFailure("PartyNite.InputProbe.exe", "", unchecked((int)0xC0000005));
+        Check(probeCrash.Contains("Independent controller probe") && probeCrash.Contains("0xC0000005") && !probeCrash.Contains("HidHide"), "probe access violation attributed to the correct component");
+        var cliCrash = IsolationPolicy.CommandFailure("HidHideCLI.exe", "--dev-hide \"HID\\PRIVATE-DEVICE\" --cloak-on", unchecked((int)0xC0000005));
+        Check(cliCrash.Contains("HidHide CLI") && cliCrash.Contains("--dev-hide --cloak-on") && !cliCrash.Contains("PRIVATE-DEVICE"), "CLI failure identifies flags without exposing hardware identifiers");
+        Check(IsolationPolicy.CommandFailure("HidHideCLI.exe", "--cloak-state", 5).Contains("denied access"), "access denied differentiated from native crash");
         var temp = Path.Combine(Path.GetTempPath(), "powerpad-test-" + Guid.NewGuid());
         try
         {

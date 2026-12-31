@@ -17,12 +17,29 @@ jobs:
         run: dotnet run --project tests/PowerPad.Tests.csproj -c Release
       - name: Build extension
         run: dotnet build src/PowerPad.csproj -c Release
-      - name: Build independent controller probe
-        run: dotnet build probe/PartyNite.InputProbe.csproj -c Release
+      - name: Build native independent controller probe
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw "MSVC toolchain not found" }
+          $env:PARTYNITE_VSDEVCMD = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+          cmd.exe /d /c probe\build.cmd
+          if ($LASTEXITCODE -ne 0) { throw "Native controller probe build failed" }
+      - name: Regression test native controller callback
+        shell: pwsh
+        run: |
+          $result = & probe/bin/Release/x64/PartyNite.InputProbe.exe --self-test
+          $result | Write-Host
+          if ($LASTEXITCODE -ne 0 -or $result -notcontains 'SELFTEST OK' -or
+              $result -notcontains 'DINPUT 0b22045e000000000000504944564944' -or
+              $result -notcontains 'DINPUT 028e045e000000000000504944564944') {
+            throw "Native controller callback regression test failed"
+          }
       - name: Smoke test controller probe
         shell: pwsh
         run: |
-          & probe/bin/Release/net48/PartyNite.InputProbe.exe
+          & probe/bin/Release/x64/PartyNite.InputProbe.exe
           if ($LASTEXITCODE -ne 0) { throw "Controller probe failed" }
       - name: Package extension
         shell: pwsh
@@ -31,16 +48,16 @@ jobs:
           Copy-Item src/extension.yaml dist/package/
           Copy-Item src/bin/Release/net48/PowerPad.dll dist/package/
           Copy-Item src/bin/Release/net48/zxing.dll dist/package/
-          Copy-Item probe/bin/Release/net48/PartyNite.InputProbe.exe dist/package/
-          Compress-Archive -Path dist/package/* -DestinationPath dist/8PM-PartyNite-v0.4.1.zip
-          Copy-Item dist/8PM-PartyNite-v0.4.1.zip dist/8PM-PartyNite-v0.4.1.pext
-          Get-FileHash dist/8PM-PartyNite-v0.4.1.pext -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  8PM-PartyNite-v0.4.1.pext" } | Set-Content dist/SHA256SUMS.txt
+          Copy-Item probe/bin/Release/x64/PartyNite.InputProbe.exe dist/package/
+          Compress-Archive -Path dist/package/* -DestinationPath dist/8PM-PartyNite-v0.4.2.zip
+          Copy-Item dist/8PM-PartyNite-v0.4.2.zip dist/8PM-PartyNite-v0.4.2.pext
+          Get-FileHash dist/8PM-PartyNite-v0.4.2.pext -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  8PM-PartyNite-v0.4.2.pext" } | Set-Content dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: 8PM-PartyNite-v0.4.1
+          name: 8PM-PartyNite-v0.4.2
           path: |
-            dist/8PM-PartyNite-v0.4.1.pext
-            dist/8PM-PartyNite-v0.4.1.zip
+            dist/8PM-PartyNite-v0.4.2.pext
+            dist/8PM-PartyNite-v0.4.2.zip
             dist/SHA256SUMS.txt
       - name: Publish preview after tests
         if: github.ref == 'refs/heads/main'
@@ -48,8 +65,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view v0.4.1 --repo "${{ github.repository }}" 2>$null
+          gh release view v0.4.2 --repo "${{ github.repository }}" 2>$null
           if ($LASTEXITCODE -eq 0) { Write-Host "Release already exists; not overwriting published assets."; exit 0 }
-          gh release create v0.4.1 dist/8PM-PartyNite-v0.4.1.pext dist/8PM-PartyNite-v0.4.1.zip dist/SHA256SUMS.txt --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "8PM PartyNite 0.4.1 — Integrated Driver Setup" --notes-file docs/release-notes.md --prerelease
+          gh release create v0.4.2 dist/8PM-PartyNite-v0.4.2.pext dist/8PM-PartyNite-v0.4.2.zip dist/SHA256SUMS.txt --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "8PM PartyNite 0.4.2 — Native Input Verification Fix" --notes-file docs/release-notes.md --prerelease
           if ($LASTEXITCODE -ne 0) { throw "Release creation failed" }
 
