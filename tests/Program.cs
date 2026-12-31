@@ -7,7 +7,8 @@ sealed class FakeHost : IControllerHost
     public List<int> Counts = new();
     public string Start() { Starts++; Running = true; return "Started"; }
     public string Stop() { Stops++; Running = false; return "Stopped"; }
-    public string SelectProfile(string picker, string profile) { Profiles.Add(profile); return profile; }
+    public int FailedSelections;
+    public string SelectProfile(string picker, string profile) { Profiles.Add(profile); if (FailedSelections > 0) { FailedSelections--; return "Profile not switched: not ready"; } return "Profile selected: " + profile; }
     public string SetControllerCount(int count) { Counts.Add(count); return "Controller count: " + count; }
 }
 static class Program
@@ -41,6 +42,17 @@ static class Program
         session.Enable(); Check(host.Starts == 2, "explicit re-enable can recover");
         session.Disable(); session.GameStarting("pico"); session.GameEnded("pico");
         Check(host.Stops == 1 && !session.Enabled && !host.Running && host.Starts == 2, "only explicit disable stops");
+        var retryHost = new FakeHost { FailedSelections = 1 };
+        var retrySession = new Session(retryHost, new Options { DefaultProfile = MenuLayout.Profile });
+        retrySession.Enable();
+        Check(retrySession.MenuProfilePending, "menu selection retries when startup picker is not ready");
+        retrySession.RetryMenuProfile();
+        Check(!retrySession.MenuProfilePending && retryHost.Profiles.Count == 2, "successful retry ends pending work");
+        retryHost.FailedSelections = 1; retrySession.RestoreMenuProfile();
+        retrySession.GameStarting("game"); retrySession.RetryMenuProfile();
+        Check(!retrySession.MenuProfilePending && retryHost.Profiles.Count == 3, "game launch cancels menu retry");
+        retrySession.GameEnded("game");
+        Check(retryHost.Profiles.Last() == MenuLayout.Profile, "final game exit reapplies phone menu");
         Check(RoomPreference.SecureValue(RoomPreference.Open) == false && RoomPreference.SecureValue(RoomPreference.Keep) == null && RoomPreference.SecureValue(RoomPreference.Secure) == true, "room preference mapping");
         Check(RoomPreference.LiveAction(false, true, true) == "toggle", "open request changes secure native switch");
         Check(RoomPreference.LiveAction(true, false, false) == "toggle", "secure request changes open native switch");
@@ -150,6 +162,12 @@ static class Program
             var layouts = LayoutCatalog.Read(temp);
             Check(layouts.Count == 2 && layouts.Select(x=>x.Folder).Distinct().Count() == 2, "distinct custom layouts with duplicate numeric IDs; incomplete excluded");
             Check(layouts.Any(x=>x.AccessibleName == "Mario Party — custom controller"), "native accessibility label");
+            Check(MenuLayout.InstallBundled(temp), "bundled Playnite phone layout installed");
+            var html = File.ReadAllText(MenuLayout.FilePath(temp));
+            Check(html.Contains("/controller/FlexController.js") && html.Contains("data-joystick=\"left\"") && html.Contains("data-command=\"A\"") && html.Contains("data-command=\"B\""), "bundled native Flex controls present");
+            Check(LayoutCatalog.Read(temp).Any(x => x.AccessibleName == MenuLayout.Profile), "menu profile appears in native layout catalog");
+            File.WriteAllText(MenuLayout.FilePath(temp), "user customizations");
+            Check(!MenuLayout.InstallBundled(temp) && File.ReadAllText(MenuLayout.FilePath(temp)) == "user customizations", "install preserves existing customized layout");
         }
         finally { Directory.Delete(temp, true); }
     }

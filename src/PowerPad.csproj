@@ -5,11 +5,12 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>PowerPad</AssemblyName>
     <RootNamespace>PowerPad</RootNamespace>
-    <Version>0.4.2</Version>
+    <Version>0.5.0</Version>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="../layouts/playnite/controller.html" LogicalName="PowerPad.PlayniteController.html"/>
     <PackageReference Include="PlayniteSDK" Version="6.18.0" ExcludeAssets="runtime"/>
     <PackageReference Include="ZXing.Net" Version="0.16.11"/>
     <Reference Include="System.Drawing"/>

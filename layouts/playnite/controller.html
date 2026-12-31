@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no, shrink-to-fit=no, viewport-fit=cover" name="viewport"/>
+<title>3280050510-Custom_Controller-8PM Playnite</title>
+<link href="/controller/common-controller.css" rel="stylesheet"/>
+<link href="/controller/FlexController.css" rel="stylesheet"/>
+<style>
+#controller-container {background:#111216!important;color:#fff;}
+#controller-container .section-bg {box-shadow:none!important;}
+#controller-container #bg-left,#controller-container #bg-right {background:linear-gradient(155deg,#24262e,#14151a)!important;}
+#controller-container #bg-center {background:linear-gradient(170deg,#22232a,#0c0d11)!important;border-left:1px solid #373943;border-right:1px solid #373943;}
+#controller-container .control-button {background:#30333e!important;color:#fff!important;border:2px solid #545866!important;border-radius:16px;font-weight:800!important;letter-spacing:.03em;line-height:1.12;white-space:normal!important;box-shadow:0 4px 0 #08090c!important;}
+#controller-container .control-button[data-command="A"] {background:#bc183a!important;border-color:#fa6b87!important;}
+#controller-container .control-button[data-command="B"] {background:#444752!important;border-color:#a2a5b0!important;}
+#controller-container .control-button.active {filter:brightness(1.25);box-shadow:0 1px 0 #08090c!important;}
+#controller-container .control-button .button-label,#controller-container .control-button::before,#controller-container .control-button::after {display:none!important;}
+#controller-container #left-joystick-container,#controller-container #right-joystick-container {box-sizing:border-box;border:2px solid #5b5f6c;background:radial-gradient(circle,#252832 0 49%,#ad1836 50% 52%,#181a20 53% 69%,#535763 70%)!important;}
+#controller-container #left-joystick,#controller-container #right-joystick {box-sizing:border-box;border:2px solid #aeb1bd;background:radial-gradient(circle at 35% 25%,#d8d9dc,#656976)!important;}
+#controller-container .positioned-text {color:#e4e6ec!important;font-weight:800;text-align:center;pointer-events:none;letter-spacing:.02em;}
+#controller-container #center-section-title {color:#ff4468!important;}
+</style>
+</head>
+<body>
+<div data-button-mapping="ps4" data-layout-instructions="Use%20the%20left%20stick%20to%20browse.%20A%20selects%2C%20B%20goes%20back.%20Follow%20the%20Playnite%20button%20prompts." data-native-motion-passthrough="false" id="controller-container">
+<div class="controller-section" data-aspect-ratio="0.7" id="left-section">
+<div class="control-button controller square shoulder" data-command="L2" data-font-ratio="0.14" data-pos="0, 0.98" data-size="0.84,0.23" data-user-label="LT" style="width:230px;height:63px;left:22px;top:24px;font-size:17px;--show-command-label:none;--show-secondary-label:none;">LT</div>
+<div class="joystick-container" data-joystick="left" data-pos="0,-0.19" data-size="0.82" id="left-joystick-container" style="width:224px;height:224px;left:24px;top:98px;"><div class="joystick-nub" id="left-joystick" style="width:50%;height:50%;"></div></div>
+<div class="positioned-text" data-anchor="0,0" data-font-size="4.8" data-pos="0,-1.24" style="position:absolute;left:0;top:334px;width:100%;font-size:13px;">BROWSE</div>
+</div>
+<div class="controller-section" data-max-width="0.30" data-min-width="0.18" id="center-section">
+<div class="positioned-text" data-anchor="0,0" data-font-size="7.5" data-pos="0, 0.92" id="center-section-title" style="position:absolute;top:37px;left:0;width:100%;font-size:19px;">8PM<br/>PARTYNITE</div>
+<div class="positioned-text" data-anchor="0,0" data-font-size="4.5" data-pos="0,0.50" style="position:absolute;top:93px;left:0;width:100%;font-size:12px;">PLAYNITE REMOTE</div>
+<div class="control-button controller square dodge" data-command="L1" data-font-ratio="0.16" data-pos="-0.48,0.25" data-size="0.43,0.24" data-user-label="LB" style="width:172px;height:71px;left:19px;top:130px;font-size:18px;--show-command-label:none;--show-secondary-label:none;">LB</div><div class="control-button controller square dodge" data-command="R1" data-font-ratio="0.16" data-pos="0.48,0.25" data-size="0.43,0.24" data-user-label="RB" style="width:172px;height:71px;left:19px;top:130px;font-size:18px;--show-command-label:none;--show-secondary-label:none;">RB</div>
+
+<div class="control-button controller square utility" data-command="Select" data-font-ratio="0.22" data-pos="-0.48,-1.02" data-size="0.43,0.27" data-user-label="VIEW" style="width:155px;height:57px;left:28px;top:253px;font-size:15px;--show-command-label:none;--show-secondary-label:none;">VIEW</div><div class="control-button controller square utility" data-command="Start" data-font-ratio="0.22" data-pos="0.48,-1.02" data-size="0.43,0.27" data-user-label="MENU" style="width:155px;height:57px;left:28px;top:253px;font-size:15px;--show-command-label:none;--show-secondary-label:none;">MENU</div>
+<div class="joystick-container" data-joystick="right" data-pos="0,-0.36" data-size="0.40" id="right-joystick-container" style="width:224px;height:224px;left:24px;top:98px;"><div class="joystick-nub" id="right-joystick" style="width:50%;height:50%;"></div></div></div>
+<div class="controller-section" data-aspect-ratio="0.7" id="right-section">
+<div class="control-button controller square shoulder" data-command="R2" data-font-ratio="0.17" data-pos="0,1.13" data-size="0.84,0.20" data-user-label="RT" style="width:230px;height:55px;left:22px;top:12px;font-size:17px;--show-command-label:none;--show-secondary-label:none;">RT</div>
+<div class="control-button controller action" data-command="Y" data-font-ratio="0.19" data-pos="0,0.52" data-size="0.38" data-user-label="Y" style="width:104px;height:104px;left:84px;top:61px;font-size:16px;--show-command-label:none;--show-secondary-label:none;">Y</div>
+<div class="control-button controller action" data-command="X" data-font-ratio="0.16" data-pos="-0.61,-0.11" data-size="0.38" data-user-label="X" style="width:104px;height:104px;left:1px;top:147px;font-size:16px;--show-command-label:none;--show-secondary-label:none;">X</div>
+<div class="control-button controller action" data-command="B" data-font-ratio="0.15" data-pos="0.61,-0.11" data-size="0.38" data-user-label="B BACK" style="width:104px;height:104px;left:167px;top:147px;font-size:16px;--show-command-label:none;--show-secondary-label:none;">B BACK</div>
+<div class="control-button controller action" data-command="A" data-font-ratio="0.15" data-pos="0,-0.74" data-size="0.38" data-user-label="A SELECT" style="width:104px;height:104px;left:84px;top:233px;font-size:16px;--show-command-label:none;--show-secondary-label:none;">A SELECT</div>
+</div>
+</div>
+<script src="/controller/FlexController.js"></script>
+<script>if(typeof window.initFlexController === 'function'){initFlexController();}</script>
+</body>
+</html>

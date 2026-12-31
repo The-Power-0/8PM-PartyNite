@@ -35,6 +35,7 @@ namespace PowerPad
         private Window panel;
         private Window appWindow;
         private ControllerInput controllerInput;
+        private FullscreenEntry fullscreenEntry;
         private System.Windows.Threading.DispatcherTimer recoveryTimer;
         private string sessionJoinLink;
         public PowerPadPlugin(IPlayniteAPI api) : base(api)
@@ -56,10 +57,23 @@ namespace PowerPad
         {
             logger.Info("8PM PartyNite: " + status);
         }
+        private string EnsureMenuLayout(bool choose)
+        {
+            bool installed = MenuLayout.InstallBundled(QrConfig.LayoutPath);
+            if (choose || (!options.MenuLayoutInitialized && string.IsNullOrWhiteSpace(options.DefaultProfile)))
+                options.DefaultProfile = MenuLayout.Profile;
+            options.MenuLayoutInitialized = true;
+            Save();
+            string result = installed ? "Installed the 8PM Playnite phone layout." : "8PM Playnite phone layout is installed.";
+            if (installed && host.Running) result += " If the layout is absent from QR Controller, restart QR Controller when safe.";
+            if (choose) result += " Linked as the between-games controller layout.";
+            return result;
+        }
         private string EnableParty()
         {
             if (driverSetupRunning) return "Finish HidHide driver installation before starting the phone session.";
             consecutiveMissingQr = 0;
+            try { Report(EnsureMenuLayout(false)); } catch (Exception e) { Report("Menu layout setup: " + e.Message); }
             if (options.IsolatePhysicalXbox)
             {
                 var result = isolation.Activate();
@@ -88,7 +102,20 @@ namespace PowerPad
         public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
         {
             appWindow = PlayniteApi.Dialogs.GetCurrentAppWindow();
-            if (appWindow != null) appWindow.PreviewKeyDown += AppKeyDown;
+            if (appWindow != null)
+            {
+                appWindow.PreviewKeyDown += AppKeyDown;
+                if (PlayniteApi.ApplicationInfo.Mode == ApplicationMode.Fullscreen)
+                    fullscreenEntry = new FullscreenEntry(appWindow, () => panel == null && !AnyGameRunning && !session.HasActiveGame, () => {
+                        var button = ActionButton("8PM PartyNite", () => OpenPanel());
+                        button.Background = Accent; button.Padding = new Thickness(10, 5, 10, 5);
+                        button.Margin = new Thickness(0); button.FontSize = 15; button.Focusable = false;
+                        button.ToolTip = "Open phone controllers (Ctrl+Shift+J)";
+                        System.Windows.Automation.AutomationProperties.SetName(button, "Open 8PM PartyNite");
+                        return button;
+                    }, Report);
+            }
+            try { Report(EnsureMenuLayout(false)); } catch (Exception e) { Report("Menu layout setup: " + e.Message); }
             if (isolation.HasLease) Report(isolation.Restore().Message);
             if (options.RememberSession && options.RestoreEnabled)
             {
@@ -102,7 +129,11 @@ namespace PowerPad
                 {
                     try
                     {
-                        if (host.Running) { consecutiveMissingQr = 0; host.RefreshRunningProcess(); }
+                        if (host.Running) {
+                            consecutiveMissingQr = 0; host.RefreshRunningProcess();
+                            if (!AnyGameRunning && session.MenuProfilePending && panel == null)
+                                Report(session.RetryMenuProfile());
+                        }
                         else if (++consecutiveMissingQr >= 5)
                         {
                             Report(DisableParty()); options.RestoreEnabled = false; Save();
@@ -131,7 +162,7 @@ namespace PowerPad
         public override void OnApplicationStopped(OnApplicationStoppedEventArgs args)
         {
             if (appWindow != null) appWindow.PreviewKeyDown -= AppKeyDown;
-            controllerInput?.Dispose(); recoveryTimer?.Stop();
+            fullscreenEntry?.Dispose(); controllerInput?.Dispose(); recoveryTimer?.Stop();
             options.RestoreEnabled = options.RememberSession && session.Enabled;
             Save();
             if (session.Enabled || isolation.HasLease) Report(DisableParty());
@@ -312,7 +343,7 @@ namespace PowerPad
                 return;
             }
             if (panel != null) { if (panel.IsVisible) panel.Activate(); return; }
-            var owner = PlayniteApi.Dialogs.GetCurrentAppWindow();
+            var owner = appWindow ?? PlayniteApi.Dialogs.GetCurrentAppWindow();
             var w = NewWindow("8PM PartyNite — Phone controllers", owner, 880, 760);
             panel = w;
             w.Closed += (_, __) => { if (panel == w) panel = null; };
@@ -372,6 +403,12 @@ namespace PowerPad
             var toggle = ActionButton("", () => {});
             toggle.Background = Accent;
             joinPage.Children.Add(toggle);
+            joinPage.Children.Add(Label("Playnite phone remote", 22));
+            var menuLayoutState = Label("", 15, Muted);
+            joinPage.Children.Add(menuLayoutState);
+            var menuLink = ActionButton("Use 8PM Playnite as menu layout", () => {});
+            joinPage.Children.Add(menuLink);
+            joinPage.Children.Add(Label("Browse Playnite with the phone stick and A/B. Linked game layouts replace this layout during play; the menu returns after the final game closes. Controller counts stay unchanged by this layout.", 14, Muted));
             var remember = new CheckBox { Style = null, FocusVisualStyle = FocusOutline(), Foreground = Text, FontSize = 16,
                 Content = "Remember session mode across Playnite restarts", IsChecked = options.RememberSession,
                 Margin = new Thickness(0, 10, 0, 16) };
@@ -454,6 +491,9 @@ namespace PowerPad
                 status.Foreground = session.Enabled ? new SolidColorBrush(Color.FromRgb(115, 217, 173)) : Muted;
                 toggle.Content = session.Enabled ? "Disable phone controllers" : "Enable phone controllers";
                 toggle.IsEnabled = !busy && !driverSetupRunning;
+                menuLink.IsEnabled = !busy && !driverSetupRunning && !AnyGameRunning && !session.HasActiveGame;
+                menuLayoutState.Text = (System.IO.File.Exists(MenuLayout.FilePath(QrConfig.LayoutPath)) ? "Installed" : "Not installed") +
+                    " • " + (string.Equals(options.DefaultProfile, MenuLayout.Profile, StringComparison.OrdinalIgnoreCase) ? "Linked for menus" : "Not linked for menus");
                 var count = host.ControllerCount;
                 nativeState.Text = "Saved controller count: " + (count?.ToString() ?? "unknown") + "  •  Room: " + host.RoomStatus;
                 minus.IsEnabled = !busy && session.Enabled && !session.HasActiveGame && (!count.HasValue || count.Value > 1);
@@ -761,6 +801,17 @@ namespace PowerPad
             defaults.SelectionChanged += (_, __) => { if (defaults.SelectedItem is Choice item) defaultProfile.Text = item.Value; };
             settingsPage.Children.Add(Label("Choose a discovered default layout (optional)"));
             settingsPage.Children.Add(defaults);
+            menuLink.Click += (_, __) => {
+                if (busy || AnyGameRunning || session.HasActiveGame) return;
+                try {
+                    SaveInputs(); string result = EnsureMenuLayout(true);
+                    defaultProfile.Text = options.DefaultProfile;
+                    RefreshLayouts();
+                    defaults.ItemsSource = host.Layouts().Select(l => new Choice { Name = l.Name, Value = l.AccessibleName }).ToList();
+                    if (session.Enabled) result += " " + session.RestoreMenuProfile();
+                    Say(result); Refresh(); RestorePanelFocus();
+                } catch (Exception e) { Say("Menu layout setup failed: " + e.Message); }
+            };
             var tools = new WrapPanel();
             tools.Children.Add(ActionButton("Save settings", () => { try { SaveInputs(); Say("Integration settings saved."); } catch (Exception e) { Say(e.Message); } }));
             var inspect = ActionButton("Run diagnostics", () => {});
