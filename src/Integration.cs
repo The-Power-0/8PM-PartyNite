@@ -34,5 +34,12 @@ namespace PowerPad
         public const string Open = "Open Room";
         public const string Secure = "Room Security";
         public static bool? SecureValue(string mode) => mode == Open ? (bool?)false : mode == Secure ? (bool?)true : null;
+        // A native switch must be changed only when its actual state is known and differs.
+        public static string LiveAction(bool desired, bool? native, bool? saved)
+        {
+            if (!native.HasValue) return "unknown";
+            if (native.Value != desired) return "toggle";
+            return saved == desired ? "confirmed" : "disagree";
+        }
     }
 }

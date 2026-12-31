@@ -42,6 +42,11 @@ static class Program
         session.Disable(); session.GameStarting("pico"); session.GameEnded("pico");
         Check(host.Stops == 1 && !session.Enabled && !host.Running && host.Starts == 2, "only explicit disable stops");
         Check(RoomPreference.SecureValue(RoomPreference.Open) == false && RoomPreference.SecureValue(RoomPreference.Keep) == null && RoomPreference.SecureValue(RoomPreference.Secure) == true, "room preference mapping");
+        Check(RoomPreference.LiveAction(false, true, true) == "toggle", "open request changes secure native switch");
+        Check(RoomPreference.LiveAction(true, false, false) == "toggle", "secure request changes open native switch");
+        Check(RoomPreference.LiveAction(false, false, false) == "confirmed", "already open is not toggled");
+        Check(RoomPreference.LiveAction(false, false, true) == "disagree", "conflicting states do not blindly toggle");
+        Check(RoomPreference.LiveAction(false, null, false) == "unknown", "missing native state is not toggled");
         var temp = Path.Combine(Path.GetTempPath(), "powerpad-test-" + Guid.NewGuid());
         try
         {

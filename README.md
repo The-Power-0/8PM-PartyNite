@@ -22,15 +22,15 @@ QR Controller integration, game-specific layouts and background party sessions f
 
 - **Persistent party session** — launches QR Controller independently of individual games, with an optional minimized start.
 - **Game profiles** — searchable Playnite library, category filters, automatically discovered custom controller layouts and optional controller-count overrides.
-- **Room and controller controls** — choose a room preference for the next native startup and request native controller count changes.
-- **Join QR display** — import the code from the real QR Controller window or paste its current join link.
+- **Room and controller controls** — choose a startup room preference, use the live room toggle, and request native controller count changes.
+- **Join QR display** — background import from the real QR Controller window without switching focus.
 - **Fullscreen integration** — optional Aniki ReMake theme entry and quick menu toggle.
 
 ## Get started
 
 Install the .pext from [Releases](https://github.com/The-Power-0/8PM-PartyNite/releases), restart Playnite 10 and open Extensions → 8PM PartyNite. A separately installed, licensed QR Controller is required. The quick session toggle does not open the management panel.
 
-Previously **PowerPad**: the extension GUID, DLL identity and settings are retained so existing mappings survive an in-place update. Open Room is an explicit preference and only the recognized existing config boolean is updated while QR Controller is stopped. The preview uses native accessibility controls; live automation, background capture and window behavior depend on the installed QR Controller build.
+Previously **PowerPad**: the extension GUID, DLL identity and settings are retained so existing mappings survive an in-place update. Open Room is an explicit preference. PartyNite reapplies the choice through the native room control after initialization and provides a live toggle, with readback verification. The preview uses native accessibility controls; live automation, background capture and window behavior depend on the installed QR Controller build.
 
 ## Documentation
 

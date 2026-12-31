@@ -281,12 +281,18 @@ namespace PowerPad
             roomMode.SelectedItem = roomMode.Items.Contains(options.RoomMode) ? options.RoomMode : RoomPreference.Keep;
             joinPage.Children.Add(Label("Room mode at next QR Controller startup"));
             joinPage.Children.Add(roomMode);
-            joinPage.Children.Add(Label("Open Room allows devices with the join link to connect without approval. Does not change an already-running room.", 14, Muted));
+            joinPage.Children.Add(Label("Open Room allows devices with the join link to connect without approval. Startup preference is reapplied once the native room controls initialize.", 14, Muted));
+            var liveRoom = new CheckBox { Style = null, Foreground = Text, FontSize = 17,
+                Content = "Secure lobby (uncheck for Open Room)", IsChecked = host.SecureLobby,
+                Margin = new Thickness(0, 6, 0, 12) };
+            joinPage.Children.Add(liveRoom);
+            var roomFeedback = Label("", 14, Muted);
+            joinPage.Children.Add(roomFeedback);
             var minimized = new CheckBox { Style = null, Foreground = Text, FontSize = 16,
                 IsChecked = options.StartMinimized, Content = "Start QR Controller minimized (no focus change)" };
             joinPage.Children.Add(minimized);
             joinPage.Children.Add(Label("Join from your phone", 22));
-            joinPage.Children.Add(Label("Show QR Controller if its join screen isn't open. Show & scan temporarily brings it forward and imports the visible QR code.", 15, Muted));
+            joinPage.Children.Add(Label("Import the join code in the background without switching away from Playnite.", 15, Muted));
             var qrFrame = new Border { Background = Surface, CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(16), Margin = new Thickness(0, 8, 0, 8), HorizontalAlignment = HorizontalAlignment.Stretch };
             var qrStack = new StackPanel(); qrFrame.Child = qrStack; joinPage.Children.Add(qrFrame);
@@ -295,12 +301,7 @@ namespace PowerPad
             var code = new System.Windows.Controls.Image { Style = null, Width = 300, Height = 300, Visibility = Visibility.Collapsed,
                 HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 8) };
             RenderOptions.SetBitmapScalingMode(code, BitmapScalingMode.NearestNeighbor); qrStack.Children.Add(code);
-            var join = Field(sessionJoinLink);
             var joinRow = new WrapPanel(); joinPage.Children.Add(joinRow);
-            joinPage.Children.Add(Label("Or paste the current join URL from QR Controller", 15, Muted));
-            joinPage.Children.Add(join);
-            var manual = ActionButton("Display pasted join URL", () => DisplayQr(join.Text.Trim()));
-            joinPage.Children.Add(manual);
 
             var exe = Field(options.Executable);
             var picker = Field(options.ProfilePicker);
@@ -322,7 +323,10 @@ namespace PowerPad
                 plus.IsEnabled = !busy && session.Enabled && !session.HasActiveGame && (!count.HasValue || count.Value < 32);
                 roomMode.IsEnabled = minimized.IsEnabled = !busy;
                 exe.IsEnabled = browse.IsEnabled = !session.Enabled && !busy;
-                joinRow.IsEnabled = join.IsEnabled = manual.IsEnabled = session.Enabled && !busy;
+                joinRow.IsEnabled = session.Enabled && !busy;
+                liveRoom.IsEnabled = !busy && session.Enabled && host.SecureLobby.HasValue;
+                liveRoom.IsChecked = host.SecureLobby;
+                roomFeedback.Text = host.RoomApplyStatus;
                 if (!session.Enabled)
                 {
                     code.Source = null; code.Visibility = Visibility.Collapsed;
@@ -344,7 +348,7 @@ namespace PowerPad
             void DisplayQr(string url)
             {
                 if (panel != w || !session.Enabled) return;
-                if (!WindowsHost.ValidJoinUrl(url)) { Say("Paste the current HTTP(S) join URL from QR Controller."); return; }
+                if (!WindowsHost.ValidJoinUrl(url)) { Say("No valid join QR was found. Retry background import."); return; }
                 try
                 {
                     var writer = new BarcodeWriterPixelData { Format = BarcodeFormat.QR_CODE, Options = new EncodingOptions { Width = 360, Height = 360, Margin = 4 } };
@@ -352,7 +356,7 @@ namespace PowerPad
                     code.Source = BitmapSource.Create(pixels.Width, pixels.Height, 96, 96, PixelFormats.Bgra32, null, pixels.Pixels, pixels.Width * 4);
                     code.Visibility = Visibility.Visible; qrHint.Visibility = Visibility.Collapsed;
                     Say("Scan this QR code to join. Refresh it if QR Controller changes its session.");
-                    sessionJoinLink = url; join.Text = url;
+                    sessionJoinLink = url;
                 }
                 catch (Exception ex) { Say("Unable to display QR: " + ex.Message); }
             }
@@ -363,10 +367,10 @@ namespace PowerPad
                     if (session.Enabled)
                     {
                         Report(session.Disable());
-                        sessionJoinLink = null; join.Clear();
+                        sessionJoinLink = null;
                         code.Source = null;
                     }
-                    else { sessionJoinLink = null; join.Clear(); code.Source = null; Report(session.Enable()); }
+                    else { sessionJoinLink = null; code.Source = null; Report(session.Enable()); }
                     options.RestoreEnabled = options.RememberSession && session.Enabled; Save();
                     Say(session.Status);
                 } catch (Exception e) { Say(e.Message); }
@@ -398,64 +402,38 @@ namespace PowerPad
                 }
                 return await work;
             }
-            async Task<string> ForegroundAndRead(bool scan)
-            {
-                var h = await host.WaitForWindowAsync();
-                var prior = owner?.WindowState ?? WindowState.Normal;
-                var wasMinimized = host.IsMinimized(h);
-                bool leaveNative = false;
-                try
-                {
-                    w.Hide();
-                    if (owner != null) owner.WindowState = WindowState.Minimized;
-                    await Task.Delay(200);
-                    host.ShowNative(h);
-                    for (int i = 0; i < 8 && !host.IsForeground(h); i++)
-                    {
-                        await Task.Delay(125);
-                        host.ShowNative(h);
-                    }
-                    if (!host.IsForeground(h)) throw new InvalidOperationException("Windows would not foreground QR Controller. Open it from Alt+Tab or the taskbar, then reopen PowerPad.");
-                    if (!scan)
-                    {
-                        leaveNative = true;
-                        w.Close();
-                        return null;
-                    }
-                    await Task.Delay(350);
-                    return await Bounded(Task.Run(() => host.ReadVisibleJoinUrl(h)), 4000, "Visible QR capture timed out.");
-                }
-                finally
-                {
-                    if (!leaveNative)
-                    {
-                        if (wasMinimized || options.StartMinimized) try { host.MinimizeNative(h); } catch { }
-                        if (owner != null) { owner.WindowState = prior; owner.Activate(); }
-                        if (panel == w) { w.Show(); w.Activate(); }
-                    }
-                }
-            }
-            async Task RunQr(bool foreground, bool scan)
-            {
+            liveRoom.Click += async (_, __) => {
                 if (busy || !session.Enabled) return;
+                bool secure = liveRoom.IsChecked == true;
                 busy = true; Refresh();
-                Say(scan ? "Looking for QR Controller and reading its join code…" : "Bringing QR Controller forward…");
                 try
                 {
-                    string url = foreground ? await ForegroundAndRead(scan) :
-                        await Bounded(Task.Run(() => host.ReadJoinUrl()), 5000, "Native QR capture timed out. Use Show & scan instead.");
-                    if (url != null) DisplayQr(url);
+                    Say(await Task.Run(() => host.ApplyRoomMode(secure)));
+                    sessionJoinLink = null; code.Source = null; code.Visibility = Visibility.Collapsed;
+                    qrHint.Visibility = Visibility.Visible;
                 }
-                catch (Exception e) { if (panel == w) Say(e.Message); Report("QR action failed: " + e.Message); }
+                catch (Exception e) { Say(e.Message); }
                 finally { busy = false; if (panel == w) Refresh(); }
-            }
-            var scanButton = ActionButton("Show & scan QR", () => {});
-            scanButton.Background = Accent; scanButton.Click += async (_, __) => await RunQr(true, true);
-            joinRow.Children.Add(scanButton);
-            var native = ActionButton("Open QR Controller", () => {});
-            native.Click += async (_, __) => await RunQr(true, false); joinRow.Children.Add(native);
-            var background = ActionButton("Try background import", () => {});
-            background.Click += async (_, __) => await RunQr(false, true); joinRow.Children.Add(background);
+            };
+            var background = ActionButton("Import QR code", () => {});
+            background.Background = Accent;
+            background.Click += async (_, __) => {
+                if (busy || !session.Enabled) return;
+                busy = true; Refresh(); Say("Importing QR code in the background…");
+                try
+                {
+                    string url = await Bounded(Task.Run(() => host.ReadJoinUrl()), 5000, "Background QR capture timed out. Retry with QR Controller on its join screen.");
+                    DisplayQr(url);
+                }
+                catch (Exception e) { Say(e.Message); Report("QR import failed: " + e.Message); }
+                finally { busy = false; if (panel == w) Refresh(); }
+            };
+            joinRow.Children.Add(background);
+            // Refresh asynchronously reported startup room status without interrupting active work.
+            var roomTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            roomTimer.Tick += (_, __) => { if (!busy && panel == w) Refresh(); };
+            w.Closed += (_, __) => roomTimer.Stop();
+            roomTimer.Start();
             profilePage.Children.Add(Label("Game profiles", 24));
             profilePage.Children.Add(Label("Filter your Playnite library and choose a discovered QR Controller layout. Manual labels still work.", 16, Muted));
             var search = Field("");
