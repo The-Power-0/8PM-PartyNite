@@ -35,9 +35,9 @@ namespace PowerPad
         {
             if (disposed) return;
             try { Update(); }
-            catch (Exception e)
+            catch (Exception ex)
             {
-                if (!reportedFailure) { reportedFailure = true; report("Fullscreen launcher unavailable: " + e.Message); }
+                if (!reportedFailure) { reportedFailure = true; report("Fullscreen launcher unavailable: " + ex.Message); }
                 try { fallback?.Hide(); } catch { }
             }
         }
