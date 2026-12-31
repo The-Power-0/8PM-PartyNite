@@ -19,13 +19,14 @@ namespace PowerPad
     {
         private readonly Options options;
         private Process owned;
-        private int profileBusy;
+        private int nativeBusy;
+        private int launchGeneration;
         public WindowsHost(Options options) { this.options = options; }
         public string Exe
         {
             get
             {
-                if (!string.IsNullOrWhiteSpace(options.Executable)) return Path.GetFullPath(options.Executable.Trim());
+                if (!string.IsNullOrWhiteSpace(options.Executable)) return Path.GetFullPath(Environment.ExpandEnvironmentVariables(options.Executable.Trim().Trim('"')));
                 return Discover();
             }
         }
@@ -54,6 +55,36 @@ namespace PowerPad
             }
             return "";
         }
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern bool CloseHandle(IntPtr handle);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageName(IntPtr handle, int flags, System.Text.StringBuilder name, ref int size);
+        private static string ImagePath(Process process)
+        {
+            // Works from a 32-bit Playnite host against 64-bit QR Controller.
+            IntPtr handle = OpenProcess(0x1000, false, process.Id);
+            if (handle == IntPtr.Zero) return null;
+            try {
+                var name = new System.Text.StringBuilder(32768);
+                int size = name.Capacity;
+                return QueryFullProcessImageName(handle, 0, name, ref size) ? name.ToString() : null;
+            } finally { CloseHandle(handle); }
+        }
+        private static bool Matches(Process process, string path)
+        {
+            if (process.HasExited) return false;
+            string image = ImagePath(process);
+            return image != null && string.Equals(Path.GetFullPath(image), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase);
+        }
+        private static bool AnyQrRunning()
+        {
+            var processes = Process.GetProcessesByName("QRController");
+            try { return processes.Any(p => !p.HasExited); }
+            finally { foreach (var process in processes) process.Dispose(); }
+        }
+        public IReadOnlyList<ControllerLayout> Layouts() => LayoutCatalog.Read(QrConfig.LayoutPath);
+        public int? ControllerCount => QrConfig.Read<int>("ControllerCount");
+        public string RoomStatus => QrConfig.RoomStatus;
         private Process Find()
         {
             var path = Exe;
@@ -61,7 +92,7 @@ namespace PowerPad
             foreach (var p in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)))
             {
                 try {
-                    if (!p.HasExited && string.Equals(p.MainModule.FileName, path.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase))
+                    if (Matches(p, path))
                         return p;
                 } catch (InvalidOperationException) { } catch (System.ComponentModel.Win32Exception) { }
                 p.Dispose();
@@ -74,19 +105,46 @@ namespace PowerPad
             if (Running)
             {
                 if (owned != null && !owned.HasExited) return "Phone controller session running.";
-                return "Using QR Controller already running (externally owned).";
+                return "Using QR Controller already running (externally owned). Room: " + RoomStatus + ".";
             }
             var path = Exe;
             if (!File.Exists(path)) throw new FileNotFoundException("Select QRController.exe in PowerPad settings.");
             if (!string.Equals(Path.GetFileName(path), "QRController.exe", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("Select the installed QRController.exe.");
+            if (AnyQrRunning()) throw new InvalidOperationException("A QR Controller process exists but its image does not match the configured path. Check its path or permissions.");
+            var room = QrConfig.SetRoomBeforeStart(options.RoomMode, AnyQrRunning);
             owned?.Dispose();
-            owned = Process.Start(new ProcessStartInfo(path) { WorkingDirectory = Path.GetDirectoryName(path), UseShellExecute = false });
+            owned = Process.Start(new ProcessStartInfo(path) {
+                WorkingDirectory = Path.GetDirectoryName(path), UseShellExecute = false,
+                WindowStyle = options.StartMinimized ? ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal
+            });
             if (owned == null) throw new InvalidOperationException("QR Controller did not start.");
-            return "Phone controller session enabled. QR Controller is starting.";
+            if (options.StartMinimized) QueueMinimize(owned.Id);
+            return "Phone controller session enabled. QR Controller is starting." + (room.Length > 0 ? " " + room : "");
+        }
+        private void QueueMinimize(int pid)
+        {
+            int generation = Interlocked.Increment(ref launchGeneration);
+            _ = Task.Run(async () => {
+                for (int i = 0; i < 60 && generation == Volatile.Read(ref launchGeneration); i++)
+                {
+                    try
+                    {
+                        var h = Window();
+                        GetWindowThreadProcessId(h, out uint ownerPid);
+                        if (ownerPid == (uint)pid && Volatile.Read(ref nativeBusy) == 0 && generation == Volatile.Read(ref launchGeneration))
+                        {
+                            ShowWindowAsync(h, 7); // SW_SHOWMINNOACTIVE
+                            return;
+                        }
+                    } catch { }
+                    await Task.Delay(100);
+                }
+            });
         }
         public string Stop()
         {
+            Interlocked.Increment(ref launchGeneration);
             if (owned != null)
             {
                 try {
@@ -114,7 +172,7 @@ namespace PowerPad
                 {
                     try
                     {
-                        if (!p.HasExited && string.Equals(p.MainModule.FileName, path.Replace('/', '\\'), StringComparison.OrdinalIgnoreCase))
+                        if (Matches(p, path))
                         {
                             ids.Add((uint)p.Id);
                             p.Refresh();
@@ -179,10 +237,16 @@ namespace PowerPad
         public bool IsForeground(IntPtr h) => GetForegroundWindow() == h && IsWindowVisible(h) && !IsIconic(h);
         public bool ShowNative(IntPtr h)
         {
+            Interlocked.Increment(ref launchGeneration);
             if (h == IntPtr.Zero || Window() != h) throw new InvalidOperationException("QR Controller window changed. Try again.");
             ShowWindowAsync(h, IsIconic(h) || !IsWindowVisible(h) ? 9 : 5);
             return SetForegroundWindow(h);
         }
+        public void MinimizeNative(IntPtr h)
+        {
+            if (h != IntPtr.Zero && Window() == h) ShowWindowAsync(h, 7);
+        }
+        public bool IsMinimized(IntPtr h) => IsIconic(h);
         private static Rect Bounds(IntPtr h)
         {
             if (!GetWindowRect(h, out Rect r)) throw new InvalidOperationException("Cannot read QR Controller window bounds.");
@@ -200,17 +264,23 @@ namespace PowerPad
         public string ReadJoinUrl()
         {
             var h = Window();
-            var r = Bounds(h);
-            using (var bitmap = new Bitmap(r.Right-r.Left, r.Bottom-r.Top, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
+            bool minimizeAgain = IsIconic(h);
+            try
             {
-                using (var g = Graphics.FromImage(bitmap))
+                if (minimizeAgain) { ShowWindowAsync(h, 4); Thread.Sleep(300); }
+                var r = Bounds(h);
+                using (var bitmap = new Bitmap(r.Right-r.Left, r.Bottom-r.Top, System.Drawing.Imaging.PixelFormat.Format32bppRgb))
                 {
-                    var dc = g.GetHdc();
-                    try { if (!PrintWindow(h, dc, 2)) throw new InvalidOperationException("Native capture unavailable. Use Show & scan instead."); }
-                    finally { g.ReleaseHdc(dc); }
+                    using (var g = Graphics.FromImage(bitmap))
+                    {
+                        var dc = g.GetHdc();
+                        try { if (!PrintWindow(h, dc, 2)) throw new InvalidOperationException("Native capture unavailable. Use Show & scan instead."); }
+                        finally { g.ReleaseHdc(dc); }
+                    }
+                    return Decode(bitmap);
                 }
-                return Decode(bitmap);
             }
+            finally { if (minimizeAgain) try { MinimizeNative(h); } catch { } }
         }
         public string ReadVisibleJoinUrl(IntPtr h)
         {
@@ -237,7 +307,7 @@ namespace PowerPad
         public string Diagnostic()
         {
             var path = Exe;
-            var lines = new List<string> { "PowerPad 0.1.1", "Executable: " + (string.IsNullOrWhiteSpace(path) ? "not detected" : Path.GetFileName(path)), "Process running: " + Running };
+            var lines = new List<string> { "8PM PartyNite 0.2.0", "Executable: " + (string.IsNullOrWhiteSpace(path) ? "not detected" : Path.GetFileName(path)), "Process running: " + Running, "Host bitness: " + (Environment.Is64BitProcess ? "64-bit" : "32-bit"), "Saved room: " + RoomStatus, "Saved controller count: " + (ControllerCount?.ToString() ?? "unknown") };
             try
             {
                 var h = Window();
@@ -281,50 +351,157 @@ namespace PowerPad
             }
             return output.Count == 0 ? "No accessible interactive controls found. Manual profile switching is required for this QR Controller build." : string.Join(Environment.NewLine, output);
         }
-        public string SelectProfile(string picker, string profile)
+        private static AutomationElement Exact(AutomationElement root, string id, ControlType type = null, bool byName = false)
         {
-            if (Interlocked.CompareExchange(ref profileBusy, 1, 0) != 0)
-                return "Previous profile operation still busy; no new profile applied.";
+            var property = byName ? AutomationElement.NameProperty : AutomationElement.AutomationIdProperty;
+            var condition = (Condition)new PropertyCondition(property, id);
+            if (type != null) condition = new AndCondition(condition, new PropertyCondition(AutomationElement.ControlTypeProperty, type));
+            var results = root.FindAll(TreeScope.Descendants, condition).Cast<AutomationElement>()
+                .Where(e => e.Current.IsEnabled).ToList();
+            return results.Count == 1 ? results[0] : null;
+        }
+        private static void Invoke(AutomationElement e)
+        {
+            if (e == null || !e.TryGetCurrentPattern(InvokePattern.Pattern, out object p))
+                throw new InvalidOperationException("Native action is unavailable.");
+            ((InvokePattern)p).Invoke();
+        }
+        private static int? ReadCount(AutomationElement root)
+        {
+            var e = Exact(root, "controllerCount", ControlType.Spinner);
+            if (e != null && e.TryGetCurrentPattern(RangeValuePattern.Pattern, out object p))
+                return (int)((RangeValuePattern)p).Current.Value;
+            return null;
+        }
+        private string NativeOperation(string label, Func<AutomationElement, CancellationToken, string> action, int timeout = 4000)
+        {
+            if (Interlocked.CompareExchange(ref nativeBusy, 1, 0) != 0) return "Another QR Controller operation is busy.";
             var cancellation = new CancellationTokenSource();
             var task = Task.Run(() => {
+                IntPtr h = IntPtr.Zero;
+                bool minimizeAgain = false;
                 try {
-                    var root = AutomationElement.FromHandle(Window());
-                    if (!string.IsNullOrWhiteSpace(picker))
+                    h = Window();
+                    minimizeAgain = IsIconic(h);
+                    if (minimizeAgain)
                     {
-                        var element = Resolve(root, picker.Trim());
-                        cancellation.Token.ThrowIfCancellationRequested();
-                        if (element.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object expand))
-                        {
-                            var pattern = (ExpandCollapsePattern)expand;
-                            if (pattern.Current.ExpandCollapseState == ExpandCollapseState.Collapsed) pattern.Expand();
-                        }
-                        else if (element.TryGetCurrentPattern(InvokePattern.Pattern, out object invoke)) ((InvokePattern)invoke).Invoke();
-                        else throw new InvalidOperationException("Profile picker does not expose an accessible open action.");
-                        Thread.Sleep(150);
+                        // Restore without foreground activation so the accessible WebView can respond.
+                        ShowWindowAsync(h, 4);
+                        Thread.Sleep(300);
                     }
-                    var target = Resolve(root, profile);
                     cancellation.Token.ThrowIfCancellationRequested();
-                    if (target.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object selected))
-                    {
-                        var selection = (SelectionItemPattern)selected;
-                        if (!selection.Current.IsSelected) selection.Select();
-                        return selection.Current.IsSelected ? "Profile selected: " + profile : "Profile selection not confirmed: " + profile;
-                    }
-                    if (target.TryGetCurrentPattern(InvokePattern.Pattern, out object action))
-                    {
-                        ((InvokePattern)action).Invoke();
-                        return "Profile action requested (not verified): " + profile;
-                    }
-                    throw new InvalidOperationException("Profile control does not support selection or invocation.");
-                } catch (Exception e) { return "Profile not switched: " + e.Message; }
-                finally { Interlocked.Exchange(ref profileBusy, 0); }
+                    var root = AutomationElement.FromHandle(h);
+                    return action(root, cancellation.Token);
+                }
+                catch (Exception e) { return label + ": " + e.Message; }
+                finally {
+                    if (minimizeAgain) try { MinimizeNative(h); } catch { }
+                    Interlocked.Exchange(ref nativeBusy, 0);
+                }
             });
-            if (!task.Wait(2250))
+            if (!task.Wait(timeout))
             {
                 cancellation.Cancel();
-                return "Profile operation timed out; check QR Controller manually.";
+                return label + ": timed out; check QR Controller manually.";
             }
             return task.Result;
+        }
+        public string AdjustControllerCount(int delta) =>
+            NativeOperation("Controller count unchanged", (root, token) => {
+                var count = ReadCount(root);
+                if (!count.HasValue) return "Controller count unavailable. Open QR Controller's main screen.";
+                int target = count.Value + Math.Sign(delta);
+                if (target < 1 || target > 32 || delta == 0) return "Controller count: " + count.Value;
+                return ChangeCount(root, target, token);
+            });
+        public string SetControllerCount(int count) =>
+            NativeOperation("Controller count unchanged", (root, token) => ChangeCount(root, count, token), 5500);
+        private static string ChangeCount(AutomationElement root, int count, CancellationToken token)
+        {
+            if (count < 1 || count > 32) throw new ArgumentOutOfRangeException(nameof(count));
+            var actual = ReadCount(root);
+            if (!actual.HasValue) return "Controller count unavailable. Open QR Controller's main screen.";
+            // Only use the native +/- controls, which run the application's own controller logic.
+            while (actual.HasValue && actual.Value != count)
+            {
+                token.ThrowIfCancellationRequested();
+                int before = actual.Value;
+                Invoke(Exact(root, before < count ? "pc" : "qc", ControlType.Button));
+                for (int retry = 0; retry < 12; retry++)
+                {
+                    Thread.Sleep(100);
+                    token.ThrowIfCancellationRequested();
+                    actual = ReadCount(root);
+                    if (actual.HasValue && actual.Value != before) break;
+                }
+                if (!actual.HasValue || actual.Value == before) return "Controller count change could not be verified.";
+                if (Math.Abs(actual.Value - count) >= Math.Abs(before - count))
+                    return "Controller count changed unexpectedly; stopped.";
+            }
+            return "Controller count: " + count;
+        }
+        public string SelectProfile(string picker, string profile)
+        {
+            return NativeOperation("Profile not switched", (root, token) => {
+                var grid = Exact(root, "controllerGrid", ControlType.List);
+                if (grid == null || grid.Current.IsOffscreen)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (string.IsNullOrWhiteSpace(picker) || picker == "controllerPickerTrigger")
+                        Invoke(Exact(root, "controllerPickerTrigger", ControlType.Button));
+                    else
+                    {
+                        var custom = Resolve(root, picker);
+                        if (custom.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out object expand))
+                        {
+                            var p = (ExpandCollapsePattern)expand;
+                            if (p.Current.ExpandCollapseState == ExpandCollapseState.Collapsed) p.Expand();
+                        }
+                        else Invoke(custom);
+                    }
+                    for (int i = 0; i < 14; i++)
+                    {
+                        Thread.Sleep(100);
+                        token.ThrowIfCancellationRequested();
+                        grid = Exact(root, "controllerGrid", ControlType.List);
+                        if (grid != null && !grid.Current.IsOffscreen) break;
+                    }
+                }
+                try {
+                    token.ThrowIfCancellationRequested();
+                    AutomationElement target = null;
+                    if (grid != null)
+                        target = Exact(grid, profile, ControlType.ListItem, true) ??
+                                 Exact(grid, LayoutCatalog.CustomName(profile), ControlType.ListItem, true) ??
+                                 Exact(grid, profile, ControlType.ListItem);
+                    if (target == null && grid == null && !string.IsNullOrWhiteSpace(picker))
+                        target = Resolve(root, profile);
+                    if (target == null) return "Profile not found in controller picker: " + profile;
+                    if (target.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object selected) &&
+                        ((SelectionItemPattern)selected).Current.IsSelected) return "Profile already selected: " + profile;
+                    if (target.TryGetCurrentPattern(ScrollItemPattern.Pattern, out object scroll))
+                        ((ScrollItemPattern)scroll).ScrollIntoView();
+                    token.ThrowIfCancellationRequested();
+                    if (target.TryGetCurrentPattern(InvokePattern.Pattern, out object invoke))
+                        ((InvokePattern)invoke).Invoke();
+                    else if (target.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object selection))
+                        ((SelectionItemPattern)selection).Select();
+                    else return "Profile does not expose a selectable action.";
+                    Thread.Sleep(150);
+                    token.ThrowIfCancellationRequested();
+                    try {
+                        if (target.TryGetCurrentPattern(SelectionItemPattern.Pattern, out object verify) &&
+                            ((SelectionItemPattern)verify).Current.IsSelected) return "Profile selected: " + profile;
+                    } catch (ElementNotAvailableException) { }
+                    return "Profile action requested (picker may have closed): " + profile;
+                } finally {
+                    if (!token.IsCancellationRequested)
+                        try {
+                            var close = Exact(root, "controllerPickerClose", ControlType.Button);
+                            if (close != null && !close.Current.IsOffscreen) Invoke(close);
+                        } catch { }
+                }
+            });
         }
     }
 }

@@ -1,17 +1,18 @@
 <div align="center">
 
-# PowerPad
+<img src="https://the-power-0.github.io/assets/8pm.svg" alt="8PM" width="110">
+
+# 8PM PartyNite Extension
 
 **One party. One controller session.**
 
-Session-wide QR Controller integration and linked game profiles for Playnite.
+QR Controller integration, game-specific layouts and background party sessions for Playnite.
 
-[![Releases: Preview](https://img.shields.io/badge/Releases-Preview-DC1734?style=for-the-badge&logo=github&logoColor=white)](https://github.com/The-Power-0/PowerPad/releases)
-[![Platform: Windows / Playnite 10](https://img.shields.io/badge/Platform-Windows%20%2F%20Playnite%2010-30303B?style=for-the-badge)](https://the-power-0.github.io/projects/powerpad/)
-[![Docs: Setup & Reference](https://img.shields.io/badge/Docs-Setup%20%26%20Reference-DC1734?style=for-the-badge)](https://the-power-0.github.io/projects/powerpad/)
-[![License: See repository](https://img.shields.io/badge/License-See%20repository-506B84?style=for-the-badge)](https://the-power-0.github.io/projects/powerpad/)
+[![Releases: Preview](https://img.shields.io/badge/Releases-Preview-DC1734?style=for-the-badge&logo=github&logoColor=white)](https://github.com/The-Power-0/8PM-PartyNite/releases)
+[![Platform: Windows / Playnite 10](https://img.shields.io/badge/Platform-Windows%20%2F%20Playnite%2010-30303B?style=for-the-badge)](https://the-power-0.github.io/projects/8pm-partynite/)
+[![Docs: Setup & Reference](https://img.shields.io/badge/Docs-Setup%20%26%20Reference-DC1734?style=for-the-badge)](https://the-power-0.github.io/projects/8pm-partynite/)
 
-[Documentation](https://the-power-0.github.io/projects/powerpad/) · [Release information](https://github.com/The-Power-0/PowerPad/releases) · [Integrations](https://the-power-0.github.io/integrations/) · [Issues](https://github.com/The-Power-0/PowerPad/issues)
+[Documentation](https://the-power-0.github.io/projects/8pm-partynite/) · [Releases](https://github.com/The-Power-0/8PM-PartyNite/releases) · [All projects](https://the-power-0.github.io/) · [Issues](https://github.com/The-Power-0/8PM-PartyNite/issues)
 
 </div>
 
@@ -19,38 +20,36 @@ Session-wide QR Controller integration and linked game profiles for Playnite.
 
 ## Features
 
-- **Explicit session toggle independent of individual games.**
-- **Game-to-controller-profile association.**
-- **Native join-QR capture and diagnostics.**
-- **Optional Aniki ReMake theme integration.**
+- **Persistent party session** — launches QR Controller independently of individual games, with an optional minimized start.
+- **Game profiles** — searchable Playnite library, category filters, automatically discovered custom controller layouts and optional controller-count overrides.
+- **Room and controller controls** — choose a room preference for the next native startup and request native controller count changes.
+- **Join QR display** — import the code from the real QR Controller window or paste its current join link.
+- **Fullscreen integration** — optional Aniki ReMake theme entry and quick menu toggle.
 
 ## Get started
 
-**Documented release:** [v0.1.1](https://github.com/The-Power-0/PowerPad/releases/tag/v0.1.1). Install the .pext through Playnite 10 and restart. A separately installed, licensed QR Controller is required. Enable the session only when you want phone controllers; local interoperability still needs validation.
+Install the .pext from [Releases](https://github.com/The-Power-0/8PM-PartyNite/releases), restart Playnite 10 and open Extensions → 8PM PartyNite. A separately installed, licensed QR Controller is required. The quick session toggle does not open the management panel.
 
-Open Extensions → PowerPad → Phone controllers, or Ctrl+Shift+J in Fullscreen. Session and game profile behavior are detailed in the guide.
-
-Preview: actual QR rendering, profile accessibility and Aniki controller navigation require local validation. No live player count or game controller-support guarantee.
+Previously **PowerPad**: the extension GUID, DLL identity and settings are retained so existing mappings survive an in-place update. Open Room is an explicit preference and only the recognized existing config boolean is updated while QR Controller is stopped. The preview uses native accessibility controls; live automation, background capture and window behavior depend on the installed QR Controller build.
 
 ## Documentation
 
 | Where to go | What's there |
-| --- | --- |
-| **[PowerPad guide](https://the-power-0.github.io/projects/powerpad/)** | Installation, configuration, compatibility, technical reference and troubleshooting |
-| [Documentation source](https://github.com/The-Power-0/The-Power-0.github.io/blob/main/projects/powerpad.md) | Version-controlled Markdown reference, also available if Pages is temporarily offline |
-| [Integrations & workflows](https://the-power-0.github.io/integrations/) | How The Power and 8PM projects fit together |
-| [GitHub Releases](https://github.com/The-Power-0/PowerPad/releases) | Current release notes, downloads and checksums when supplied |
+|---|---|
+| [8PM PartyNite guide](https://the-power-0.github.io/projects/8pm-partynite/) | Setup, game profiles, session controls and troubleshooting |
+| [Integrations & workflows](https://the-power-0.github.io/integrations/) | How the 8PM projects work together |
+| [GitHub Releases](https://github.com/The-Power-0/8PM-PartyNite/releases) | Install packages and checksums |
 
-## Credits & license
+## Credits
 
-Independent of Playnite, QR Controller and Aniki ReMake; does not distribute their software or assets. See the repository notices and [documentation](https://the-power-0.github.io/projects/powerpad/).
+Independent of Playnite, QR Controller and Aniki ReMake. None of their software or assets are redistributed.
 
 ---
 
 <div align="center">
 
-**PowerPad** · The Power software family
+**8PM PartyNite** · 8PM party gaming family
 
-[All projects](https://the-power-0.github.io/) · [Source & issues](https://github.com/The-Power-0/PowerPad)
+[All projects](https://the-power-0.github.io/) · [Source & issues](https://github.com/The-Power-0/8PM-PartyNite)
 
 </div>

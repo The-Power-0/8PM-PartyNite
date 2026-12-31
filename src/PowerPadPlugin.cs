@@ -33,6 +33,7 @@ namespace PowerPad
             Properties = new GenericPluginProperties { HasSettings = false };
             options = LoadPluginSettings<Options>() ?? new Options();
             if (options.Games == null) options.Games = new Dictionary<string, string>();
+            if (options.GameControllerCounts == null) options.GameControllerCounts = new Dictionary<string, int>();
             host = new WindowsHost(options);
             session = new Session(host, options);
             AddCustomElementSupport(new AddCustomElementSupportArgs
@@ -44,7 +45,7 @@ namespace PowerPad
         private void Save() { SavePluginSettings(options); }
         private void Report(string status)
         {
-            logger.Info("PowerPad: " + status);
+            logger.Info("8PM PartyNite: " + status);
         }
         public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
         {
@@ -84,18 +85,71 @@ namespace PowerPad
             args.Name == "SessionButton" ? ActionButton("Phone controllers", () => OpenPanel()) : null;
         public override IEnumerable<MainMenuItem> GetMainMenuItems(GetMainMenuItemsArgs args)
         {
-            yield return new MainMenuItem { MenuSection = "@PowerPad", Description = "Phone controllers", Action = _ => OpenPanel() };
+            yield return new MainMenuItem { MenuSection = "@8PM PartyNite", Description = "Toggle phone controller session", Action = _ => QuickToggle() };
+            yield return new MainMenuItem { MenuSection = "@8PM PartyNite", Description = "Phone controllers", Action = _ => OpenPanel() };
         }
         public override IEnumerable<GameMenuItem> GetGameMenuItems(GetGameMenuItemsArgs args)
         {
-            yield return new GameMenuItem { MenuSection = "PowerPad", Description = "Link QR Controller profile", Action = a => OpenPanel(a.Games.FirstOrDefault()) };
+            yield return new GameMenuItem { MenuSection = "8PM PartyNite", Description = "Link QR Controller profile", Action = a => OpenPanel(a.Games.FirstOrDefault()) };
+        }
+        private void QuickToggle()
+        {
+            Application.Current.Dispatcher.BeginInvoke(new Action(() => {
+                // Do not open either management panel for a simple session toggle.
+                if (panel != null) panel.Close();
+                if (session.Enabled) Report(session.Disable());
+                else Report(session.Enable());
+                sessionJoinLink = null;
+                options.RestoreEnabled = options.RememberSession && session.Enabled;
+                Save();
+            }));
+        }
+        private sealed class Choice
+        {
+            public string Name { get; set; }
+            public string Value { get; set; }
+        }
+        private static ComboBox ChoiceBox(string displayPath = null)
+        {
+            var combo = new ComboBox {
+                Style = null, MinHeight = 42, FontSize = 16, Background = Brushes.White,
+                Foreground = Brushes.Black, Margin = new Thickness(0, 4, 0, 8),
+                IsTextSearchEnabled = true, MaxDropDownHeight = 350
+            };
+            combo.Resources[SystemColors.WindowBrushKey] = Brushes.White;
+            combo.Resources[SystemColors.WindowTextBrushKey] = Brushes.Black;
+            combo.Resources[SystemColors.HighlightBrushKey] = new SolidColorBrush(Color.FromRgb(210, 228, 249));
+            combo.Resources[SystemColors.HighlightTextBrushKey] = Brushes.Black;
+            var text = new FrameworkElementFactory(typeof(TextBlock));
+            text.SetValue(TextBlock.ForegroundProperty, Brushes.Black);
+            text.SetValue(TextBlock.PaddingProperty, new Thickness(6, 5, 6, 5));
+            text.SetBinding(TextBlock.TextProperty, new Binding(displayPath ?? "."));
+            combo.ItemTemplate = new DataTemplate { VisualTree = text };
+            if (displayPath != null) TextSearch.SetTextPath(combo, displayPath);
+            var itemStyle = new Style(typeof(ComboBoxItem));
+            itemStyle.Setters.Add(new Setter(Control.ForegroundProperty, Brushes.Black));
+            itemStyle.Setters.Add(new Setter(Control.BackgroundProperty, Brushes.White));
+            var border = new FrameworkElementFactory(typeof(Border)); border.Name = "ItemBorder";
+            border.SetBinding(Border.BackgroundProperty, new Binding("Background") { RelativeSource = RelativeSource.TemplatedParent });
+            var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+            border.AppendChild(presenter);
+            var template = new ControlTemplate(typeof(ComboBoxItem)) { VisualTree = border };
+            foreach (var property in new[] { ComboBoxItem.IsHighlightedProperty, ComboBoxItem.IsSelectedProperty })
+            {
+                var trigger = new Trigger { Property = property, Value = true };
+                trigger.Setters.Add(new Setter(Border.BackgroundProperty, new SolidColorBrush(Color.FromRgb(210, 228, 249)), "ItemBorder"));
+                template.Triggers.Add(trigger);
+            }
+            itemStyle.Setters.Add(new Setter(Control.TemplateProperty, template));
+            combo.ItemContainerStyle = itemStyle;
+            return combo;
         }
         private static readonly Brush Canvas = new SolidColorBrush(Color.FromRgb(17, 21, 29));
         private static readonly Brush Surface = new SolidColorBrush(Color.FromRgb(31, 39, 51));
         private static readonly Brush Text = new SolidColorBrush(Color.FromRgb(242, 247, 255));
         private static readonly Brush Muted = new SolidColorBrush(Color.FromRgb(179, 195, 216));
-        private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(38, 111, 196));
-        private static readonly Brush FocusColor = new SolidColorBrush(Color.FromRgb(55, 143, 236));
+        private static readonly Brush Accent = new SolidColorBrush(Color.FromRgb(171, 24, 52));
+        private static readonly Brush FocusColor = new SolidColorBrush(Color.FromRgb(196, 35, 63));
 
         private static Button ActionButton(string label, Action action)
         {
@@ -158,7 +212,7 @@ namespace PowerPad
             }
             if (panel != null) { if (panel.IsVisible) panel.Activate(); return; }
             var owner = PlayniteApi.Dialogs.GetCurrentAppWindow();
-            var w = NewWindow("PowerPad — Phone controllers", owner, 880, 760);
+            var w = NewWindow("8PM PartyNite — Phone controllers", owner, 880, 760);
             panel = w;
             w.Closed += (_, __) => { if (panel == w) panel = null; };
             w.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; w.Close(); } };
@@ -166,7 +220,7 @@ namespace PowerPad
             w.Content = shell;
             var header = new StackPanel();
             DockPanel.SetDock(header, Dock.Top); shell.Children.Add(header);
-            header.Children.Add(new TextBlock { Style = null, Text = "PowerPad", Foreground = Text,
+            header.Children.Add(new TextBlock { Style = null, Text = "8PM PartyNite", Foreground = Text,
                 FontSize = 32, FontWeight = FontWeights.SemiBold });
             var status = Label("", 18, Muted);
             header.Children.Add(status);
@@ -214,6 +268,23 @@ namespace PowerPad
                 Content = "Remember session mode across Playnite restarts", IsChecked = options.RememberSession,
                 Margin = new Thickness(0, 10, 0, 16) };
             joinPage.Children.Add(remember);
+            var nativeState = Label("", 18);
+            joinPage.Children.Add(nativeState);
+            var countRow = new WrapPanel();
+            var minus = ActionButton("− Controller", () => {});
+            var plus = ActionButton("+ Controller", () => {});
+            var refreshNative = ActionButton("Refresh status", () => {});
+            countRow.Children.Add(minus); countRow.Children.Add(plus); countRow.Children.Add(refreshNative);
+            joinPage.Children.Add(countRow);
+            var roomMode = ChoiceBox();
+            roomMode.ItemsSource = new[] { RoomPreference.Keep, RoomPreference.Open, RoomPreference.Secure };
+            roomMode.SelectedItem = roomMode.Items.Contains(options.RoomMode) ? options.RoomMode : RoomPreference.Keep;
+            joinPage.Children.Add(Label("Room mode at next QR Controller startup"));
+            joinPage.Children.Add(roomMode);
+            joinPage.Children.Add(Label("Open Room allows devices with the join link to connect without approval. Does not change an already-running room.", 14, Muted));
+            var minimized = new CheckBox { Style = null, Foreground = Text, FontSize = 16,
+                IsChecked = options.StartMinimized, Content = "Start QR Controller minimized (no focus change)" };
+            joinPage.Children.Add(minimized);
             joinPage.Children.Add(Label("Join from your phone", 22));
             joinPage.Children.Add(Label("Show QR Controller if its join screen isn't open. Show & scan temporarily brings it forward and imports the visible QR code.", 15, Muted));
             var qrFrame = new Border { Background = Surface, CornerRadius = new CornerRadius(8),
@@ -245,6 +316,11 @@ namespace PowerPad
                 status.Foreground = session.Enabled ? new SolidColorBrush(Color.FromRgb(115, 217, 173)) : Muted;
                 toggle.Content = session.Enabled ? "Disable phone controllers" : "Enable phone controllers";
                 toggle.IsEnabled = !busy;
+                var count = host.ControllerCount;
+                nativeState.Text = "Saved controller count: " + (count?.ToString() ?? "unknown") + "  •  Room: " + host.RoomStatus;
+                minus.IsEnabled = !busy && session.Enabled && !session.HasActiveGame && (!count.HasValue || count.Value > 1);
+                plus.IsEnabled = !busy && session.Enabled && !session.HasActiveGame && (!count.HasValue || count.Value < 32);
+                roomMode.IsEnabled = minimized.IsEnabled = !busy;
                 exe.IsEnabled = browse.IsEnabled = !session.Enabled && !busy;
                 joinRow.IsEnabled = join.IsEnabled = manual.IsEnabled = session.Enabled && !busy;
                 if (!session.Enabled)
@@ -260,6 +336,8 @@ namespace PowerPad
                 options.ProfilePicker = picker.Text.Trim();
                 options.DefaultProfile = defaultProfile.Text.Trim();
                 options.RememberSession = remember.IsChecked == true;
+                options.StartMinimized = minimized.IsChecked == true;
+                options.RoomMode = roomMode.SelectedItem as string ?? RoomPreference.Keep;
                 options.RestoreEnabled = options.RememberSession && session.Enabled;
                 Save();
             }
@@ -288,13 +366,29 @@ namespace PowerPad
                         sessionJoinLink = null; join.Clear();
                         code.Source = null;
                     }
-                    else Report(session.Enable());
+                    else { sessionJoinLink = null; join.Clear(); code.Source = null; Report(session.Enable()); }
                     options.RestoreEnabled = options.RememberSession && session.Enabled; Save();
                     Say(session.Status);
                 } catch (Exception e) { Say(e.Message); }
                 Refresh();
             };
             remember.Click += (_, __) => { try { SaveInputs(); Say("Session preference saved."); } catch (Exception e) { Say(e.Message); } };
+            minimized.Click += (_, __) => { try { SaveInputs(); Say("Startup preference saved."); } catch (Exception e) { Say(e.Message); } };
+            roomMode.SelectionChanged += (_, __) => { try { SaveInputs(); Say("Room preference saved for the next native startup."); } catch (Exception e) { Say(e.Message); } };
+            async Task AdjustCount(int delta)
+            {
+                if (busy || !session.Enabled || session.HasActiveGame) return;
+                busy = true; Refresh();
+                try
+                {
+                    Say(await Task.Run(() => host.AdjustControllerCount(delta)));
+                }
+                catch (Exception e) { Say(e.Message); }
+                finally { busy = false; if (panel == w) Refresh(); }
+            }
+            minus.Click += async (_, __) => await AdjustCount(-1);
+            plus.Click += async (_, __) => await AdjustCount(1);
+            refreshNative.Click += (_, __) => Refresh();
             async Task<string> Bounded(Task<string> work, int milliseconds, string message)
             {
                 if (await Task.WhenAny(work, Task.Delay(milliseconds)) != work)
@@ -308,6 +402,7 @@ namespace PowerPad
             {
                 var h = await host.WaitForWindowAsync();
                 var prior = owner?.WindowState ?? WindowState.Normal;
+                var wasMinimized = host.IsMinimized(h);
                 bool leaveNative = false;
                 try
                 {
@@ -334,6 +429,7 @@ namespace PowerPad
                 {
                     if (!leaveNative)
                     {
+                        if (wasMinimized || options.StartMinimized) try { host.MinimizeNative(h); } catch { }
                         if (owner != null) { owner.WindowState = prior; owner.Activate(); }
                         if (panel == w) { w.Show(); w.Activate(); }
                     }
@@ -361,23 +457,73 @@ namespace PowerPad
             var background = ActionButton("Try background import", () => {});
             background.Click += async (_, __) => await RunQr(false, true); joinRow.Children.Add(background);
             profilePage.Children.Add(Label("Game profiles", 24));
-            profilePage.Children.Add(Label("Choose a game and enter the exact profile name or AutomationId from QR Controller. Test it with the session enabled.", 16, Muted));
-            var game = new ComboBox { Style = null, DisplayMemberPath = "Name", ItemsSource = PlayniteApi.Database.Games.OrderBy(g => g.Name).ToList(),
-                IsTextSearchEnabled = true, MinHeight = 42, FontSize = 16, Background = Brushes.White, Foreground = Brushes.Black };
-            var profile = Field("");
-            game.SelectionChanged += (_, __) => {
-                if (game.SelectedItem is Game selected && options.Games.TryGetValue(selected.Id.ToString(), out string value)) profile.Text = value;
-                else profile.Clear();
+            profilePage.Children.Add(Label("Filter your Playnite library and choose a discovered QR Controller layout. Manual labels still work.", 16, Muted));
+            var search = Field("");
+            var category = ChoiceBox("Name");
+            var categoryItems = new List<Choice> {
+                new Choice { Name = "All categories", Value = "" },
+                new Choice { Name = "Uncategorized", Value = "none" }
             };
-            if (chosen != null) game.SelectedItem = chosen;
+            categoryItems.AddRange(PlayniteApi.Database.Categories.OrderBy(c => c.Name).Select(c => new Choice { Name = c.Name, Value = c.Id.ToString() }));
+            category.ItemsSource = categoryItems; category.SelectedIndex = 0;
+            var game = ChoiceBox("Name");
+            var layoutSelect = ChoiceBox("Name");
+            var profile = Field("");
+            var overrideCount = ChoiceBox();
+            overrideCount.ItemsSource = new[] { "Keep current count" }.Concat(Enumerable.Range(1, 32).Select(n => n.ToString())).ToList();
+            overrideCount.SelectedIndex = 0;
+            void FilterGames()
+            {
+                var selected = game.SelectedItem as Game;
+                string cat = (category.SelectedItem as Choice)?.Value ?? "";
+                var query = PlayniteApi.Database.Games.Where(g =>
+                    (string.IsNullOrWhiteSpace(search.Text) || (g.Name ?? "").IndexOf(search.Text.Trim(), StringComparison.CurrentCultureIgnoreCase) >= 0) &&
+                    (cat == "" || (cat == "none" ? g.CategoryIds == null || g.CategoryIds.Count == 0 :
+                        g.CategoryIds != null && g.CategoryIds.Any(id => id.ToString() == cat)))).OrderBy(g => g.Name).ToList();
+                game.ItemsSource = query;
+                if (selected != null) game.SelectedItem = query.FirstOrDefault(g => g.Id == selected.Id);
+            }
+            void RefreshLayouts()
+            {
+                try {
+                    var items = host.Layouts().Select(l => new Choice { Name = l.Name, Value = l.AccessibleName }).ToList();
+                    layoutSelect.ItemsSource = items;
+                    layoutSelect.SelectedItem = items.FirstOrDefault(l => l.Value == profile.Text || l.Name == profile.Text);
+                } catch (Exception e) { Say("Profile discovery unavailable: " + e.Message); }
+            }
+            layoutSelect.SelectionChanged += (_, __) => {
+                if (layoutSelect.SelectedItem is Choice item) profile.Text = item.Value;
+            };
+            game.SelectionChanged += (_, __) => {
+                if (game.SelectedItem is Game selected)
+                {
+                    profile.Text = options.Games.TryGetValue(selected.Id.ToString(), out string value) ? value : "";
+                    overrideCount.SelectedIndex = options.GameControllerCounts.TryGetValue(selected.Id.ToString(), out int n) && n >= 1 && n <= 32 ? n : 0;
+                }
+                else { profile.Clear(); overrideCount.SelectedIndex = 0; }
+                RefreshLayouts();
+            };
+            category.SelectionChanged += (_, __) => FilterGames();
+            search.TextChanged += (_, __) => FilterGames();
+            FilterGames(); RefreshLayouts();
+            if (chosen != null) game.SelectedItem = ((IEnumerable<Game>)game.ItemsSource).FirstOrDefault(g => g.Id == chosen.Id);
+            profilePage.Children.Add(Label("Category")); profilePage.Children.Add(category);
+            profilePage.Children.Add(Label("Search games")); profilePage.Children.Add(search);
             profilePage.Children.Add(Label("Game")); profilePage.Children.Add(game);
-            profilePage.Children.Add(Label("Profile name or ID")); profilePage.Children.Add(profile);
+            profilePage.Children.Add(Label("Discovered controller layout")); profilePage.Children.Add(layoutSelect);
+            profilePage.Children.Add(ActionButton("Refresh layouts", RefreshLayouts));
+            profilePage.Children.Add(Label("Native profile name or ID (manual fallback)")); profilePage.Children.Add(profile);
+            profilePage.Children.Add(Label("Optional controller count for this game")); profilePage.Children.Add(overrideCount);
+            profilePage.Children.Add(Label("Applied before the first tracked game starts; leave unchanged to preserve controller assignments.", 14, Muted));
             var links = new WrapPanel();
             links.Children.Add(ActionButton("Save game link", () => {
                 try {
                     if (!(game.SelectedItem is Game selected)) { Say("Select a game first."); return; }
-                    if (string.IsNullOrWhiteSpace(profile.Text)) { Say("Enter a profile name before saving."); return; }
-                    options.Games[selected.Id.ToString()] = profile.Text.Trim();
+                    var id = selected.Id.ToString();
+                    if (string.IsNullOrWhiteSpace(profile.Text)) options.Games.Remove(id);
+                    else options.Games[id] = profile.Text.Trim();
+                    if (overrideCount.SelectedIndex > 0) options.GameControllerCounts[id] = overrideCount.SelectedIndex;
+                    else options.GameControllerCounts.Remove(id);
                     SaveInputs(); Say("Saved profile association for " + selected.Name + ".");
                 } catch (Exception e) { Say(e.Message); }
             }));
@@ -391,7 +537,7 @@ namespace PowerPad
             links.Children.Add(ActionButton("Remove link", () => {
                 try {
                     if (!(game.SelectedItem is Game selected)) { Say("Select a game first."); return; }
-                    options.Games.Remove(selected.Id.ToString()); profile.Clear(); Save(); Say("Removed game profile.");
+                    options.Games.Remove(selected.Id.ToString()); options.GameControllerCounts.Remove(selected.Id.ToString()); profile.Clear(); layoutSelect.SelectedItem = null; overrideCount.SelectedIndex = 0; Save(); Say("Removed game profile.");
                 } catch (Exception e) { Say(e.Message); }
             }));
             profilePage.Children.Add(links);
@@ -399,10 +545,17 @@ namespace PowerPad
             settingsPage.Children.Add(Label("QR Controller integration", 24));
             settingsPage.Children.Add(Label("Executable (leave blank to detect Steam libraries)"));
             settingsPage.Children.Add(exe); settingsPage.Children.Add(browse);
-            settingsPage.Children.Add(Label("Profile picker (optional exact accessible name or AutomationId)"));
+            settingsPage.Children.Add(Label("Profile picker override (blank uses detected controllerPickerTrigger)"));
             settingsPage.Children.Add(picker);
             settingsPage.Children.Add(Label("Default profile (optional; leave blank to retain current layout between games)"));
             settingsPage.Children.Add(defaultProfile);
+            var defaults = ChoiceBox("Name");
+            try {
+                defaults.ItemsSource = host.Layouts().Select(l => new Choice { Name = l.Name, Value = l.AccessibleName }).ToList();
+            } catch { }
+            defaults.SelectionChanged += (_, __) => { if (defaults.SelectedItem is Choice item) defaultProfile.Text = item.Value; };
+            settingsPage.Children.Add(Label("Choose a discovered default layout (optional)"));
+            settingsPage.Children.Add(defaults);
             var tools = new WrapPanel();
             tools.Children.Add(ActionButton("Save settings", () => { try { SaveInputs(); Say("Integration settings saved."); } catch (Exception e) { Say(e.Message); } }));
             var inspect = ActionButton("Run diagnostics", () => {});
@@ -412,7 +565,7 @@ namespace PowerPad
                 try {
                     var result = await Bounded(Task.Run(() => host.Diagnostic()), 6000, "Diagnostics timed out. Open QR Controller's main window and retry.");
                     if (panel != w) return;
-                    var details = NewWindow("PowerPad — QR Controller diagnostics", w, 760, 550);
+                    var details = NewWindow("8PM PartyNite — QR Controller diagnostics", w, 760, 550);
                     var layout = new DockPanel { Background = Canvas, Margin = new Thickness(16) };
                     var buttons = new WrapPanel();
                     buttons.Children.Add(ActionButton("Copy report", () => { try { Clipboard.SetText(result); Say("Diagnostics copied to clipboard."); } catch (Exception e) { Say(e.Message); } }));

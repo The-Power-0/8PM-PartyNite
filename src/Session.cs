@@ -10,6 +10,9 @@ namespace PowerPad
         public bool RestoreEnabled { get; set; }
         public string DefaultProfile { get; set; } = "";
         public string ProfilePicker { get; set; } = "";
+        public bool StartMinimized { get; set; } = true;
+        public string RoomMode { get; set; } = RoomPreference.Keep;
+        public Dictionary<string, int> GameControllerCounts { get; set; } = new Dictionary<string, int>();
         public Dictionary<string, string> Games { get; set; } = new Dictionary<string, string>();
     }
 
@@ -19,6 +22,7 @@ namespace PowerPad
         string Start();
         string Stop();
         string SelectProfile(string picker, string profile);
+        string SetControllerCount(int count);
     }
 
     // Session lifetime is deliberately independent of the game lifecycle.
@@ -28,6 +32,7 @@ namespace PowerPad
         private readonly Options options;
         private readonly HashSet<string> activeGames = new HashSet<string>();
         public bool Enabled { get; private set; }
+        public bool HasActiveGame => activeGames.Count > 0;
         public string Status { get; private set; } = "Phone controllers off";
         public Session(IControllerHost host, Options options) { this.host = host; this.options = options; }
 
@@ -66,8 +71,18 @@ namespace PowerPad
         public string GameStarting(string id)
         {
             if (!Enabled) return Status;
+            bool first = activeGames.Count == 0;
             activeGames.Add(id);
-            if (options.Games.TryGetValue(id, out string profile)) return Apply(profile);
+            string countStatus = "";
+            if (first && host.Running && options.GameControllerCounts != null &&
+                options.GameControllerCounts.TryGetValue(id, out int count) && count >= 1 && count <= 32)
+            {
+                try { countStatus = host.SetControllerCount(count); }
+                catch (Exception e) { countStatus = "Controller count unchanged: " + e.Message; }
+            }
+            if (options.Games.TryGetValue(id, out string profile))
+                return Status = countStatus.Length == 0 ? Apply(profile) : countStatus + " • " + Apply(profile);
+            if (countStatus.Length > 0) return Status = countStatus;
             return Status = "No linked profile: keeping current QR Controller layout.";
         }
 

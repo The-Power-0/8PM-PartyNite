@@ -4,9 +4,11 @@ sealed class FakeHost : IControllerHost
     public bool Running { get; set; }
     public int Starts, Stops;
     public List<string> Profiles = new();
+    public List<int> Counts = new();
     public string Start() { Starts++; Running = true; return "Started"; }
     public string Stop() { Stops++; Running = false; return "Stopped"; }
     public string SelectProfile(string picker, string profile) { Profiles.Add(profile); return profile; }
+    public string SetControllerCount(int count) { Counts.Add(count); return "Controller count: " + count; }
 }
 static class Program
 {
@@ -17,6 +19,7 @@ static class Program
         var config = new Options { DefaultProfile = "menu" };
         config.Games.Add("pico", "pico-8");
         config.Games.Add("wii", "wii-8");
+        config.GameControllerCounts.Add("wii", 1);
         var session = new Session(host, config);
         session.GameStarting("pico"); session.GameEnded("pico");
         Check(host.Starts == 0 && host.Stops == 0 && host.Profiles.Count == 0, "OFF ignores games");
@@ -27,6 +30,7 @@ static class Program
         session.GameStarting("wii"); session.GameEnded("wii");
         Check(host.Starts == 1 && host.Stops == 0 && host.Running, "game transitions preserve session");
         Check(host.Profiles.SequenceEqual(new[]{"menu","pico-8","menu","wii-8","menu"}), "linked profiles and menu restoration");
+        Check(host.Counts.SequenceEqual(new[]{1}), "optional controller count applied before first game");
         session.GameStarting("unknown"); Check(host.Profiles.Last() == "menu", "unmapped launch retains profile");
         session.GameStarting("pico"); session.GameEnded("unknown");
         Check(host.Profiles.Last() == "pico-8", "ending other game does not restore while active");
@@ -37,5 +41,18 @@ static class Program
         session.Enable(); Check(host.Starts == 2, "explicit re-enable can recover");
         session.Disable(); session.GameStarting("pico"); session.GameEnded("pico");
         Check(host.Stops == 1 && !session.Enabled && !host.Running && host.Starts == 2, "only explicit disable stops");
+        Check(RoomPreference.SecureValue(RoomPreference.Open) == false && RoomPreference.SecureValue(RoomPreference.Keep) == null && RoomPreference.SecureValue(RoomPreference.Secure) == true, "room preference mapping");
+        var temp = Path.Combine(Path.GetTempPath(), "powerpad-test-" + Guid.NewGuid());
+        try
+        {
+            foreach (var folder in new[]{"123-Mario Party", "123-Mario Kart", "124-Incomplete"})
+                Directory.CreateDirectory(Path.Combine(temp, folder));
+            File.WriteAllText(Path.Combine(temp,"123-Mario Party","controller.html"), "");
+            File.WriteAllText(Path.Combine(temp,"123-Mario Kart","controller.html"), "");
+            var layouts = LayoutCatalog.Read(temp);
+            Check(layouts.Count == 2 && layouts.Select(x=>x.Folder).Distinct().Count() == 2, "distinct custom layouts with duplicate numeric IDs; incomplete excluded");
+            Check(layouts.Any(x=>x.AccessibleName == "Mario Party — custom controller"), "native accessibility label");
+        }
+        finally { Directory.Delete(temp, true); }
     }
 }

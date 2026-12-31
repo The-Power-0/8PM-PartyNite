@@ -1,11 +1,16 @@
-PowerPad 0.1.1 addresses the first real-world report from Aniki ReMake: the session toggle worked, but the transparent dialog mixed with game artwork and its feedback was unreadable.
+## 8PM PartyNite Extension 0.2.0 — Background Party Session
 
-- Independent opaque WPF window; explicit button templates and readable text/fields, split into Session & QR, Game profiles, and Settings & diagnostics.
-- Action feedback stays visible at the bottom instead of disappearing down a scroll view.
-- More robust top-level window discovery for the verified QR Controller installation, including minimized windows.
-- Open QR Controller temporarily minimizes Playnite and closes the PowerPad panel only after successful foreground activation. Return to Playnite via Alt+Tab and reopen PowerPad.
-- Show & scan QR temporarily foregrounds the verified QR Controller window, captures its visible bounds, decodes the actual QR, and restores Playnite. Background capture and pasted URL remain available. No screenshots or join URLs are persisted.
-- Diagnostic report with process status, window visibility and accessibility control names, plus copy button.
-- Session lifecycle behavior is unchanged: enabling/disabling the session controls process lifetime, games do not.
+Formerly PowerPad. Upgrade in place: existing Playnite extension GUID and profile settings are preserved.
 
-The Windows build and session tests run before release. Actual QR Controller rendering, profile accessibility, and Aniki-specific controller focus still require local validation. If the QR is not on the QR Controller window, open its join screen first. If automatic profile switching cannot discover a profile, send the diagnostic report; do not guess profile names.
+- Cross-architecture QR Controller process-image detection using limited-query handles, instead of 32-bit MainModule enumeration.
+- Optional minimized startup and a separate session toggle that leaves the management panel closed.
+- High-contrast dropdowns, category filters, game search and custom controller discovery from AppData.
+- Native controller picker selection using the detected list and accessibility identifiers, with a manual fallback.
+- Native +/- controller count controls (1–32) and optional per-game count preferences.
+- Explicit Open Room / Room Security startup preference; guarded update of the existing config while QR Controller is stopped. Running rooms are not modified or restarted automatically.
+- QR Controller background import remains best effort; Show & scan and manual link entry are available.
+- Red 8PM branding and documentation.
+
+This is a preview. Windows CI validates session logic and packaging; the actual UI Automation actions, room persistence, minimized startup and QR capture require local testing. A confirmed controller slot count is not a guarantee of individual game's controller support. No native tray integration is assumed.
+
+Install the .pext, restart Playnite 10, and open **Extensions → 8PM PartyNite**.
