@@ -103,6 +103,17 @@ namespace PowerPad
             state.Inverse = inverse.Value; state.Cloak = cloak.Value;
             return state;
         }
+        public static string CheckDriver()
+        {
+            try
+            {
+                string cli = FindCli();
+                if (cli == null) return "Official HidHide CLI not detected.";
+                var state = ReadState(cli);
+                return state.Inverse ? "Driver responds; inverse mode is incompatible with PartyNite isolation." : "Driver responds.";
+            }
+            catch { return "Driver is not responding; close HidHide Configuration Client, or reboot if required."; }
+        }
         private static IReadOnlyList<PhysicalXbox> Inventory(string cli)
         {
             var json = Run(cli, "--dev-gaming").Trim().TrimStart('\uFEFF');

@@ -102,6 +102,39 @@ static class Program
         Check(!IsolationPolicy.ConfigurationCompatible(false, true, new[] {elite.deviceInstancePath}, new[] {cli}, null, playnite, cli), "unowned hidden device preserved");
         Check(!IsolationPolicy.ConfigurationCompatible(false, false, Array.Empty<string>(), new[] {cli, @"C:\Steam\steam.exe"}, null, playnite, cli), "game/Steam allowlist conflict refused");
         Check(new Options().IsolatePhysicalXbox, "new party sessions reserve the host Xbox by default");
+        var x64Asset = new HidHideAsset { name = "HidHide_1.5.230_x64.exe", size = 8078016,
+            browser_download_url = "https://github.com/nefarius/HidHide/releases/download/v1.5.230.0/HidHide_1.5.230_x64.exe" };
+        var armAsset = new HidHideAsset { name = "HidHide_1.5.230_arm64.msi", size = 1000,
+            browser_download_url = "https://github.com/nefarius/HidHide/releases/download/v1.5.230.0/HidHide_1.5.230_arm64.msi" };
+        var release = new HidHideRelease { tag_name = "v1.5.230.0", assets = new List<HidHideAsset> { armAsset, x64Asset } };
+        Check(DriverSetupPolicy.Select(release, "x64") == x64Asset, "stable official x64 installer selected");
+        Check(DriverSetupPolicy.Select(release, "arm64") == armAsset, "ARM64 installer only selected for ARM64");
+        bool Rejected(Action action) { try { action(); return false; } catch (InvalidOperationException) { return true; } }
+        Check(Rejected(() => DriverSetupPolicy.Select(release, "x86")), "unsupported architecture refused");
+        release.prerelease = true;
+        Check(Rejected(() => DriverSetupPolicy.Select(release, "x64")), "prerelease driver rejected");
+        release.prerelease = false;
+        x64Asset.browser_download_url = "https://not-github.invalid/HidHide_1.5.230_x64.exe";
+        Check(Rejected(() => DriverSetupPolicy.Select(release, "x64")), "unofficial installer URL rejected");
+        x64Asset.browser_download_url = "https://github.com/nefarius/HidHide/releases/download/v1.5.230.0/HidHide_1.5.230_x64.exe";
+        Check(DriverSetupPolicy.TrustedDownloadUri(new Uri("https://release-assets.githubusercontent.com/asset")) &&
+            !DriverSetupPolicy.TrustedDownloadUri(new Uri("https://release-assets.githubusercontent.com.evil.invalid/asset")) &&
+            !DriverSetupPolicy.TrustedDownloadUri(new Uri("http://github.com/nefarius/HidHide")), "redirect host and HTTPS policy");
+        Check(DriverSetupPolicy.ExpectedPublisher("Nefarius Software Solutions e.U.") &&
+            !DriverSetupPolicy.ExpectedPublisher("Fake Nefarius Software Solutions") &&
+            !DriverSetupPolicy.ExpectedPublisher("Nefarius Software Solutions Unknown"), "exact trusted publisher identities");
+        Check(DriverSetupPolicy.ValidDigest(null) && DriverSetupPolicy.ValidDigest("sha256:" + new string('a',64)) &&
+            !DriverSetupPolicy.ValidDigest("sha256:abc"), "digest format checked when official metadata supplies one");
+        if (OperatingSystem.IsWindows())
+        {
+            var unsigned = Path.Combine(Path.GetTempPath(), "partynite-unsigned-" + Guid.NewGuid() + ".exe");
+            try
+            {
+                File.WriteAllText(unsigned, "Not a signed executable.");
+                Check(Rejected(() => InstallerSignature.VerifyAuthenticode(unsigned)), "Windows Authenticode rejects invalid unsigned file");
+            }
+            finally { File.Delete(unsigned); }
+        }
         var temp = Path.Combine(Path.GetTempPath(), "powerpad-test-" + Guid.NewGuid());
         try
         {

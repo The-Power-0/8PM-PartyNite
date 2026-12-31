@@ -26,6 +26,9 @@ namespace PowerPad
         private readonly Session session;
         private readonly ControllerIsolation isolation = new ControllerIsolation();
         private Task isolationTask;
+        private volatile bool driverSetupRunning;
+        private readonly HashSet<Guid> trackedGames = new HashSet<Guid>();
+        private bool AnyGameRunning { get { lock (trackedGames) return trackedGames.Count > 0; } }
         private int consecutiveMissingQr;
         private int isolationTicks;
         private readonly ILogger logger = LogManager.GetLogger();
@@ -55,6 +58,7 @@ namespace PowerPad
         }
         private string EnableParty()
         {
+            if (driverSetupRunning) return "Finish HidHide driver installation before starting the phone session.";
             consecutiveMissingQr = 0;
             if (options.IsolatePhysicalXbox)
             {
@@ -134,6 +138,13 @@ namespace PowerPad
         }
         public override void OnGameStarting(OnGameStartingEventArgs args)
         {
+            if (driverSetupRunning)
+            {
+                args.CancelStartup = true;
+                Report("Game launch cancelled while HidHide driver setup is in progress.");
+                Application.Current.Dispatcher.BeginInvoke(new Action(() => OpenPanel()));
+                return;
+            }
             if (session.Enabled) Report(session.GameStarting(args.Game.Id.ToString()));
             // Check after the linked layout and controller-count changes, immediately before the game starts.
             IsolationResult result = null;
@@ -148,14 +159,17 @@ namespace PowerPad
                 Application.Current.Dispatcher.BeginInvoke(new Action(() => OpenPanel()));
                 return;
             }
+            lock (trackedGames) trackedGames.Add(args.Game.Id);
             Application.Current.Dispatcher.BeginInvoke(new Action(() => panel?.Close()));
         }
         public override void OnGameStopped(OnGameStoppedEventArgs args)
         {
+            lock (trackedGames) trackedGames.Remove(args.Game.Id);
             if (session.Enabled) Report(session.GameEnded(args.Game.Id.ToString()));
         }
         public override void OnGameStartupCancelled(OnGameStartupCancelledEventArgs args)
         {
+            lock (trackedGames) trackedGames.Remove(args.Game.Id);
             if (session.Enabled) Report(session.GameEnded(args.Game.Id.ToString()));
         }
         public override Control GetGameViewControl(GetGameViewControlArgs args) =>
@@ -397,12 +411,23 @@ namespace PowerPad
             var isolationActions = new WrapPanel();
             var retryIsolation = ActionButton("Check / restore Xbox access", () => {});
             isolationActions.Children.Add(retryIsolation);
-            isolationActions.Children.Add(ActionButton("Get HidHide driver", () => {
-                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/nefarius/HidHide/releases/latest") { UseShellExecute = true }); }
+            joinPage.Children.Add(isolationActions);
+            joinPage.Children.Add(Label("With the phone session on, games must see only the DInput phones. If asked, power-cycle the physical pad to refresh its device stack.", 14, Muted));
+            joinPage.Children.Add(Label("HidHide driver setup", 21));
+            var driverFeedback = Label(ControllerIsolation.FindCli() == null ? "HidHide not detected • Windows " + DriverSetup.Architecture() :
+                "HidHide detected. Check the driver to confirm it responds.", 15, Muted);
+            joinPage.Children.Add(driverFeedback);
+            var driverActions = new WrapPanel();
+            var setupDriver = ActionButton("Download & install HidHide", () => {});
+            var checkDriver = ActionButton("Check driver", () => {});
+            driverActions.Children.Add(setupDriver);
+            driverActions.Children.Add(checkDriver);
+            driverActions.Children.Add(ActionButton("Official release page", () => {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(DriverSetupPolicy.ReleasePage) { UseShellExecute = true }); }
                 catch (Exception e) { Say(e.Message); }
             }));
-            joinPage.Children.Add(isolationActions);
-            joinPage.Children.Add(Label("With the phone session on, games must see only the DInput phones. Install the official HidHide driver once. If asked, power-cycle the physical pad to refresh its device stack.", 14, Muted));
+            joinPage.Children.Add(driverActions);
+            joinPage.Children.Add(Label("Downloads the official architecture-matched installer and verifies its Windows signature and Nefarius publisher. Approve the Windows administrator prompt and restart only if the official installer requests it.", 14, Muted));
             joinPage.Children.Add(Label("Join from your phone", 22));
             joinPage.Children.Add(Label("Import the join code in the background without switching away from Playnite.", 15, Muted));
             var qrFrame = new Border { Background = Surface, CornerRadius = new CornerRadius(8),
@@ -428,7 +453,7 @@ namespace PowerPad
                 status.Text = (session.Enabled ? "SESSION ON" : "SESSION OFF") + "  •  " + session.Status;
                 status.Foreground = session.Enabled ? new SolidColorBrush(Color.FromRgb(115, 217, 173)) : Muted;
                 toggle.Content = session.Enabled ? "Disable phone controllers" : "Enable phone controllers";
-                toggle.IsEnabled = !busy;
+                toggle.IsEnabled = !busy && !driverSetupRunning;
                 var count = host.ControllerCount;
                 nativeState.Text = "Saved controller count: " + (count?.ToString() ?? "unknown") + "  •  Room: " + host.RoomStatus;
                 minus.IsEnabled = !busy && session.Enabled && !session.HasActiveGame && (!count.HasValue || count.Value > 1);
@@ -436,7 +461,10 @@ namespace PowerPad
                 roomMode.IsEnabled = minimized.IsEnabled = autoMinimize.IsEnabled = !busy;
                 isolateXbox.IsEnabled = !busy && !session.Enabled;
                 isolationFeedback.Text = isolation.Status;
-                retryIsolation.IsEnabled = !busy;
+                retryIsolation.IsEnabled = !busy && !driverSetupRunning;
+                bool driverIdle = !busy && !driverSetupRunning && !session.Enabled && !AnyGameRunning;
+                setupDriver.IsEnabled = driverIdle && !isolation.HasLease && ControllerIsolation.FindCli() == null && DriverSetup.Architecture() != "unsupported";
+                checkDriver.IsEnabled = driverIdle;
                 exe.IsEnabled = browse.IsEnabled = !session.Enabled && !busy;
                 joinRow.IsEnabled = session.Enabled && !busy;
                 liveRoom.IsEnabled = !busy && session.Enabled && host.SecureLobby.HasValue;
@@ -512,6 +540,33 @@ namespace PowerPad
                 }
                 catch (Exception e) { Say(e.Message); }
                 finally { busy = false; if (panel == w) { Refresh(); RestorePanelFocus(); } }
+            };
+            checkDriver.Click += async (_, __) => {
+                if (busy || driverSetupRunning || session.Enabled || AnyGameRunning) return;
+                busy = true; Refresh();
+                try { driverFeedback.Text = await Task.Run(() => DriverSetup.InstalledStatus()); Say(driverFeedback.Text); }
+                catch (Exception e) { driverFeedback.Text = "Driver check failed: " + e.Message; Say(driverFeedback.Text); }
+                finally { busy = false; if (panel == w) Refresh(); }
+            };
+            setupDriver.Click += async (_, __) => {
+                if (busy || driverSetupRunning || session.Enabled || AnyGameRunning || isolation.HasLease) return;
+                busy = true; driverSetupRunning = true; Refresh();
+                try
+                {
+                    var progress = new Progress<string>(message => {
+                        if (panel == w) { driverFeedback.Text = message; Say(message); }
+                    });
+                    string result = await DriverSetup.Install(progress);
+                    if (panel == w) { driverFeedback.Text = result; Say(result); }
+                    Report(result);
+                }
+                catch (Exception e)
+                {
+                    string result = "HidHide setup stopped: " + e.Message;
+                    if (panel == w) { driverFeedback.Text = result; Say(result); }
+                    Report(result);
+                }
+                finally { driverSetupRunning = false; busy = false; if (panel == w) { Refresh(); RestorePanelFocus(); } }
             };
             roomMode.SelectionChanged += (_, __) => { try { SaveInputs(); Say("Room preference saved for the next native startup."); } catch (Exception e) { Say(e.Message); } };
             async Task AdjustCount(int delta)

@@ -30,9 +30,11 @@ QR Controller integration, game-specific layouts and background party sessions f
 
 - **Controller isolation** — reserve a single Xbox Series / Elite Series 2 controller for Playnite while the QR Controller DInput session is on. Independently checks game-facing enumeration before launch and restores owned HidHide rules on session end.
 
+- **Integrated driver setup** — detects HidHide, downloads the architecture-specific official release and validates its Authenticode signature before launching setup.
+
 ## Get started
 
-Install the .pext from [Releases](https://github.com/The-Power-0/8PM-PartyNite/releases), restart Playnite 10 and open Extensions → 8PM PartyNite. A separately installed, licensed QR Controller is required. The quick session toggle does not open the management panel on success. If reserving a physical Xbox, install the official [HidHide driver](https://github.com/nefarius/HidHide/releases/latest) once, reboot if needed, and close its Configuration Client. See [controller isolation setup](docs/controller-isolation.md).
+Install the .pext from [Releases](https://github.com/The-Power-0/8PM-PartyNite/releases), restart Playnite 10 and open Extensions → 8PM PartyNite. A separately installed, licensed QR Controller is required. The quick session toggle does not open the management panel on success. If reserving a physical Xbox, use **HidHide driver setup → Download & install HidHide** in the Session & QR page. PartyNite fetches and verifies the official installer; approve Windows administrator access, finish setup, reboot if requested, and close its Configuration Client. See [controller isolation setup](docs/controller-isolation.md).
 
 Previously **PowerPad**: the extension GUID, DLL identity and settings are retained so existing mappings survive an in-place update. Open Room is an explicit preference; the live toggle also saves the startup preference. PartyNite reapplies the choice through the native room control after initialization and provides a live toggle, with readback verification. The preview uses native accessibility controls; live automation, background capture and window behavior depend on the installed QR Controller build.
 

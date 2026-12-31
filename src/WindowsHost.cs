@@ -321,7 +321,7 @@ namespace PowerPad
         public string Diagnostic()
         {
             var path = Exe;
-            var lines = new List<string> { "8PM PartyNite 0.4.0", "Executable: " + (string.IsNullOrWhiteSpace(path) ? "not detected" : Path.GetFileName(path)), "Process running: " + Running, "Host bitness: " + (Environment.Is64BitProcess ? "64-bit" : "32-bit"), "Saved room: " + RoomStatus, "Saved controller count: " + (ControllerCount?.ToString() ?? "unknown") };
+            var lines = new List<string> { "8PM PartyNite 0.4.1", "Executable: " + (string.IsNullOrWhiteSpace(path) ? "not detected" : Path.GetFileName(path)), "Process running: " + Running, "Host bitness: " + (Environment.Is64BitProcess ? "64-bit" : "32-bit"), "Saved room: " + RoomStatus, "Saved controller count: " + (ControllerCount?.ToString() ?? "unknown") };
             try
             {
                 var h = Window();

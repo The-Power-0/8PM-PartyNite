@@ -5,7 +5,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>PowerPad</AssemblyName>
     <RootNamespace>PowerPad</RootNamespace>
-    <Version>0.4.0</Version>
+    <Version>0.4.1</Version>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
@@ -14,6 +14,7 @@
     <PackageReference Include="ZXing.Net" Version="0.16.11"/>
     <Reference Include="System.Drawing"/>
     <Reference Include="System.Web.Extensions"/>
+    <Reference Include="System.Net.Http"/>
     <Reference Include="UIAutomationClient"/>
     <Reference Include="UIAutomationTypes"/>
   </ItemGroup>
